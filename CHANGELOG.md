@@ -3,6 +3,12 @@
 本文件由 `release-it` 依据提交记录自动生成，请勿手改。
 
 
+## [0.2.1](https://github.com/iss-tools/mcp-center/compare/v0.2.0...v0.2.1) (2026-12-13)
+
+### 问题修复
+
+* **electron:** set executableName and author for Linux AppImage/deb packaging ([f690c9f](https://github.com/iss-tools/mcp-center/commit/f690c9f1d1144f5ccc4747caf656b58f68fb6cd0))
+
 ## 0.2.0 (2026-12-13)
 
 ### 新功能
