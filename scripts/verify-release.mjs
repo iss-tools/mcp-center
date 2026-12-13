@@ -63,7 +63,7 @@ function changelogHas(version) {
   if (!existsSync(file)) return false
   const text = readFileSync(file, 'utf8')
   const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`^#{1,3}\\s*\\[?v?${escaped}\\]?(?:\\s|$)`, 'm').test(text)
+  return new RegExp(`^#{1,3}\\s*\\[?v?${escaped}\\]?(?:\\([^)]*\\))?(?:\\s|$)`, 'm').test(text)
 }
 
 // 1. 版本号合法性
