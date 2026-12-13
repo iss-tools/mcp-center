@@ -1,5 +1,6 @@
 appId: com.mcpcenter.desktop
 productName: MCP Center
+executableName: mcp-center
 copyright: Copyright © 2026 MCP Center
 asar: true
 directories:

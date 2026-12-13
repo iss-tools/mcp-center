@@ -3,6 +3,8 @@
   "version": "0.2.0",
   "private": true,
   "description": "mcp-center 桌面端（Electron 壳、本地服务托管与多平台打包）",
+  "author": "iss-tools <ng100525@outlook.com>",
+  "homepage": "https://github.com/iss-tools/mcp-center",
   "type": "module",
   "main": "dist/main.js",
   "scripts": {
@@ -13,10 +15,10 @@
     "icons": "node scripts/generate-icons.mjs",
     "bundle": "node scripts/prepare-bundle.mjs",
     "pack": "pnpm run build && pnpm run bundle && electron-builder --dir",
-    "dist": "pnpm run build && pnpm run bundle && electron-builder",
-    "dist:mac": "pnpm run build && pnpm run bundle && electron-builder --mac",
-    "dist:win": "pnpm run build && pnpm run bundle && electron-builder --win",
-    "dist:linux": "pnpm run build && pnpm run bundle && electron-builder --linux"
+    "dist": "pnpm run build && pnpm run bundle && electron-builder --publish never",
+    "dist:mac": "pnpm run build && pnpm run bundle && electron-builder --mac --publish never",
+    "dist:win": "pnpm run build && pnpm run bundle && electron-builder --win --publish never",
+    "dist:linux": "pnpm run build && pnpm run bundle && electron-builder --linux --publish never"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
