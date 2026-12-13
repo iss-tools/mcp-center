@@ -1,0 +1,32 @@
+{
+  "name": "@iss-ai/mcp-center-core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "mcp-center 引擎：上游注册表、能力发现、网关聚合路由与插件拦截管线",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@iss-ai/mcp-center-mcp-kit": "workspace:*",
+    "@iss-ai/mcp-center-plugin-sdk": "workspace:*",
+    "@iss-ai/mcp-center-shared": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "name": "@iss-ai/mcp-center-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "mcp-center 主进程：MCP 网关端点、控制台 API、隧道接入与 CLI",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "mcp-center": "dist/index.js"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@iss-ai/mcp-center-core": "workspace:*",
+    "@iss-ai/mcp-center-mcp-files": "workspace:*",
+    "@iss-ai/mcp-center-mcp-git": "workspace:*",
+    "@iss-ai/mcp-center-mcp-shell": "workspace:*",
+    "@iss-ai/mcp-center-plugin-policy-guard": "workspace:*",
+    "@iss-ai/mcp-center-plugin-sdk": "workspace:*",
+    "@iss-ai/mcp-center-shared": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "undici": "^7.30.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}

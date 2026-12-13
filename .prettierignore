@@ -1,0 +1,10 @@
+node_modules/
+dist/
+build/
+out/
+coverage/
+.pnpm-store/
+.tmp/
+.workbuddy/
+pnpm-lock.yaml
+CHANGELOG.md

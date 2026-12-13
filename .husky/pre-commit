@@ -1,0 +1,7 @@
+# 提交前只做廉价的检查：格式与 lint（秒级）。
+# 类型检查与测试交给 npm run check / CI，避免每次提交都等半分钟。
+npx --no-install prettier --check . || {
+  echo "格式不一致，运行 npm run format 后再提交" >&2
+  exit 1
+}
+npx --no-install eslint . || exit 1

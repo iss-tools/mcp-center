@@ -1,0 +1,47 @@
+appId: com.mcpcenter.desktop
+productName: MCP Center
+copyright: Copyright © 2026 MCP Center
+asar: true
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - '!**/*.map'
+  - '!dist/preload.js'
+  - build/icon.png
+  - package.json
+extraResources:
+  - from: resources
+    to: .
+    filter:
+      - '**/*'
+mac:
+  icon: build/icon.icns
+  category: public.app-category.developer-tools
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+linux:
+  icon: build/icon.png
+  category: Development
+  target:
+    - AppImage
+    - deb

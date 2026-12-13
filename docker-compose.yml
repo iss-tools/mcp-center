@@ -1,0 +1,46 @@
+services:
+  mcp-center:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: iss-ai/mcp-center:latest
+    container_name: mcp-center
+    restart: unless-stopped
+    ports:
+      # 默认仅绑定宿主机 127.0.0.1；可信内网可设置 MCP_CENTER_BIND_HOST=0.0.0.0
+      - '${MCP_CENTER_BIND_HOST:-127.0.0.1}:${MCP_CENTER_UI_PORT:-8899}:8899'
+      - '${MCP_CENTER_BIND_HOST:-127.0.0.1}:${MCP_CENTER_RELAY_PORT:-8787}:8787'
+    environment:
+      MCP_CENTER_HOME: /data/mcp-center
+      MCP_CENTER_WORKSPACE: /workspace
+      MCP_CENTER_UI_HOST: 0.0.0.0
+      MCP_CENTER_UI_PORT: 8899
+      MCP_CENTER_RELAY_HOST: 0.0.0.0
+      MCP_CENTER_RELAY_PORT: 8787
+      # Optional: allow access from LAN / reverse proxy / non-default host port
+      # Example: MCP_CENTER_ALLOWED_HOSTS=mcp.example.com,192.168.1.10:8899
+      MCP_CENTER_ALLOWED_HOSTS: ${MCP_CENTER_ALLOWED_HOSTS:-}
+      MCP_CENTER_ALLOWED_ORIGINS: ${MCP_CENTER_ALLOWED_ORIGINS:-}
+      MCP_CENTER_CHANNEL: ${MCP_CENTER_CHANNEL:-}
+    volumes:
+      - mcp-center-data:/data/mcp-center
+      - ${MCP_CENTER_HOST_WORKSPACE:-./}:/workspace
+
+  # Optional standalone relay service (start with: docker compose --profile relay up -d)
+  relay:
+    profiles: ['relay']
+    image: iss-ai/mcp-center:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mcp-center-relay
+    restart: unless-stopped
+    command: ['node', 'apps/worker/dist/index.js', '--host', '0.0.0.0', '--port', '8787']
+    ports:
+      - '${MCP_CENTER_BIND_HOST:-127.0.0.1}:${MCP_CENTER_STANDALONE_RELAY_PORT:-8788}:8787'
+    environment:
+      MCP_CENTER_RELAY_HOST: 0.0.0.0
+      MCP_CENTER_RELAY_PORT: 8787
+
+volumes:
+  mcp-center-data:

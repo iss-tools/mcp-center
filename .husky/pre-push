@@ -1,0 +1,10 @@
+# 推送 tag 前校验发布规范（tag 形如 vX.Y.Z、与版本一致、CHANGELOG 已生成）
+# 普通分支推送不做拦截。
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/tags/*)
+      tag="${remote_ref#refs/tags/}"
+      node scripts/verify-release.mjs --tag "$tag" || exit 1
+      ;;
+  esac
+done

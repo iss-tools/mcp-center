@@ -1,0 +1,16 @@
+import { fileURLToPath } from 'node:url'
+import { defineConfig } from 'vitest/config'
+
+// 只跑纯逻辑单测；需要起服务的端到端测试仍走 npm run test:e2e。
+export default defineConfig({
+  resolve: {
+    alias: {
+      '@': fileURLToPath(new URL('./apps/web/src', import.meta.url))
+    }
+  },
+  test: {
+    environment: 'node',
+    include: ['{apps,packages,mcps,plugins}/*/test/**/*.test.ts', 'scripts/**/*.test.mjs'],
+    testTimeout: 15_000
+  }
+})

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://unpkg.com/release-it@20/schema/release-it.json",
+  "git": {
+    "requireCleanWorkingDir": true,
+    "requireUpstream": false,
+    "addUntrackedFiles": false,
+    "commit": true,
+    "commitMessage": "chore(release): v${version}",
+    "commitArgs": ["--no-verify"],
+    "tag": true,
+    "tagName": "v${version}",
+    "tagAnnotation": "Release v${version}",
+    "push": false
+  },
+  "npm": {
+    "publish": false
+  },
+  "github": {
+    "release": false
+  },
+  "plugins": {
+    "@release-it/conventional-changelog": {
+      "preset": {
+        "name": "conventionalcommits",
+        "types": [
+          { "type": "feat", "section": "新功能" },
+          { "type": "fix", "section": "问题修复" },
+          { "type": "perf", "section": "性能优化" },
+          { "type": "refactor", "section": "重构" },
+          { "type": "docs", "section": "文档" },
+          { "type": "build", "section": "构建与依赖" },
+          { "type": "ci", "section": "流水线" },
+          { "type": "chore", "section": "杂项", "hidden": true },
+          { "type": "style", "section": "格式", "hidden": true },
+          { "type": "test", "section": "测试", "hidden": true },
+          { "type": "release", "section": "版本与发布", "hidden": true },
+          { "type": "revert", "section": "回滚" }
+        ]
+      },
+      "infile": "CHANGELOG.md",
+      "header": "# 更新日志\n\n本文件由 `release-it` 依据提交记录自动生成，请勿手改。\n"
+    }
+  },
+  "hooks": {
+    "before:init": ["pnpm run check"],
+    "after:bump": ["node scripts/sync-version.mjs ${version}"]
+  }
+}

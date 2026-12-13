@@ -1,0 +1,50 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Production builds & compile artifacts
+dist/
+build/
+!apps/electron/build/
+out/
+apps/electron/resources/
+apps/electron/release/
+*.tsbuildinfo
+
+# Turborepo & Archives
+.turbo/
+.tmp/
+.archive/
+.pi/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+*.local.yml
+*.local.yaml
+
+# Runtime (Ephemeral & Disposable)
+/runtime/*
+!/runtime/.gitkeep
+.runtime/
+.plugins/*
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# System & IDE
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/launch.json
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?

@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" fill="none">
+  <defs>
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="1200" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#090D1A" />
+      <stop offset="52%" stop-color="#0E1528" />
+      <stop offset="100%" stop-color="#070C17" />
+    </linearGradient>
+    <radialGradient id="glow-blue" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(210 70) rotate(25) scale(480 280)">
+      <stop offset="0%" stop-color="#2563EB" stop-opacity="0.26" />
+      <stop offset="100%" stop-color="#2563EB" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="glow-emerald" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(1030 355) rotate(-20) scale(420 260)">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="glow-indigo" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(960 95) rotate(15) scale(340 200)">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.20" />
+      <stop offset="100%" stop-color="#6366F1" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="logo-core" x1="16" y1="14" x2="40" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#2563EB" />
+    </linearGradient>
+    <linearGradient id="panel-bg" x1="776" y1="42" x2="1148" y2="378" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#11192E" stop-opacity="0.92" />
+      <stop offset="100%" stop-color="#0A1020" stop-opacity="0.94" />
+    </linearGradient>
+    <linearGradient id="card-green" x1="796" y1="286" x2="1128" y2="358" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B2220" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#0D1C26" stop-opacity="0.95" />
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#94A3B8" stroke-opacity="0.055" stroke-width="1" />
+    </pattern>
+    <clipPath id="outer-clip">
+      <rect x="0" y="0" width="1200" height="420" rx="24" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#outer-clip)">
+    <!-- Base dark background & ambient lighting -->
+    <rect x="0" y="0" width="1200" height="420" fill="url(#bg-grad)" />
+    <rect x="0" y="0" width="1200" height="420" fill="url(#grid)" />
+    <rect x="0" y="0" width="1200" height="420" fill="url(#glow-blue)" />
+    <rect x="0" y="0" width="1200" height="420" fill="url(#glow-indigo)" />
+    <rect x="0" y="0" width="1200" height="420" fill="url(#glow-emerald)" />
+
+    <!-- Subtle outer border -->
+    <rect x="0.75" y="0.75" width="1198.5" height="418.5" rx="23.25" stroke="#94A3B8" stroke-opacity="0.18" stroke-width="1.5" />
+
+    <!-- Top-left Logo Badge -->
+    <g transform="translate(56 50)">
+      <rect x="0" y="0" width="54" height="54" rx="14" fill="#0F172A" stroke="#334155" stroke-opacity="0.9" stroke-width="1.2" />
+      <circle cx="27" cy="27" r="17" stroke="#38BDF8" stroke-opacity="0.28" stroke-width="1.2" stroke-dasharray="3 3" />
+      <line x1="27" y1="10" x2="27" y2="16" stroke="#38BDF8" stroke-width="2" stroke-linecap="round" />
+      <line x1="27" y1="38" x2="27" y2="44" stroke="#818CF8" stroke-width="2" stroke-linecap="round" />
+      <line x1="10" y1="27" x2="16" y2="27" stroke="#38BDF8" stroke-width="2" stroke-linecap="round" />
+      <line x1="38" y1="27" x2="44" y2="27" stroke="#38BDF8" stroke-width="2" stroke-linecap="round" />
+      <circle cx="27" cy="8.5" r="2.7" fill="#0F172A" stroke="#38BDF8" stroke-width="1.8" />
+      <circle cx="27" cy="45.5" r="2.7" fill="#0F172A" stroke="#818CF8" stroke-width="1.8" />
+      <circle cx="8.5" cy="27" r="2.7" fill="#0F172A" stroke="#60A5FA" stroke-width="1.8" />
+      <circle cx="45.5" cy="27" r="2.7" fill="#0F172A" stroke="#38BDF8" stroke-width="1.8" />
+      <rect x="16" y="16" width="22" height="22" rx="6.5" fill="url(#logo-core)" />
+      <path d="M21.5 23.5 L25.2 27 L21.5 30.5" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+      <line x1="27.5" y1="30.5" x2="32.5" y2="30.5" stroke="#E0F2FE" stroke-width="2.1" stroke-linecap="round" />
+    </g>
+
+    <!-- Status Pill -->
+    <g transform="translate(126 60)">
+      <rect x="0" y="0" width="308" height="34" rx="17" fill="#0F1B2E" stroke="#1E3A5F" stroke-width="1.2" />
+      <circle cx="18" cy="17" r="4.5" fill="#22C55E" />
+      <circle cx="18" cy="17" r="8" fill="#22C55E" fill-opacity="0.18" />
+      <text x="34" y="21.5" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" letter-spacing="0.2">Local MCP Control Plane &amp; Gateway</text>
+    </g>
+
+    <!-- Hero Title & Subtitle -->
+    <text x="56" y="176" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="56" font-weight="800" letter-spacing="-1.2">MCP Center</text>
+    <text x="56" y="220" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="19.5" font-weight="500">Register MCP servers once, group clean endpoints &amp; guard every tool call</text>
+
+    <!-- 4 Metric / Feature Cards -->
+    <g transform="translate(56 266)">
+      <!-- Card 1 -->
+      <rect x="0" y="0" width="160" height="92" rx="14" fill="#10182B" fill-opacity="0.86" stroke="#334155" stroke-opacity="0.72" stroke-width="1.1" />
+      <text x="16" y="37" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="700">4 Protocols</text>
+      <text x="16" y="61" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.2">builtin · stdio · HTTP</text>
+      <text x="16" y="77" fill="#64748B" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5">SSE &amp; batch import</text>
+
+      <!-- Card 2 -->
+      <rect x="174" y="0" width="160" height="92" rx="14" fill="#10182B" fill-opacity="0.86" stroke="#334155" stroke-opacity="0.72" stroke-width="1.1" />
+      <text x="190" y="37" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="700">Policy Guard</text>
+      <text x="190" y="61" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.2">Sandbox · Regex rules</text>
+      <text x="190" y="77" fill="#64748B" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5">Human-in-the-loop</text>
+
+      <!-- Card 3 -->
+      <rect x="348" y="0" width="160" height="92" rx="14" fill="#10182B" fill-opacity="0.86" stroke="#334155" stroke-opacity="0.72" stroke-width="1.1" />
+      <text x="364" y="37" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="700">16 Locales</text>
+      <text x="364" y="61" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.2">100% i18n coverage</text>
+      <text x="364" y="77" fill="#64748B" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5">Lazy-loaded chunks</text>
+
+      <!-- Card 4 -->
+      <rect x="522" y="0" width="160" height="92" rx="14" fill="#10182B" fill-opacity="0.86" stroke="#334155" stroke-opacity="0.72" stroke-width="1.1" />
+      <text x="538" y="37" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="700">Web + App</text>
+      <text x="538" y="61" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.2">Vue 3 · Electron 35</text>
+      <text x="538" y="77" fill="#64748B" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5">Relay &amp; CF Tunnel</text>
+    </g>
+
+    <!-- Right Interactive-style Gateway Preview Panel -->
+    <g>
+      <rect x="776" y="42" width="372" height="336" rx="20" fill="url(#panel-bg)" stroke="#334155" stroke-opacity="0.7" stroke-width="1.2" />
+
+      <!-- Top Endpoint Bar -->
+      <rect x="796" y="62" width="332" height="42" rx="11" fill="#0B1326" stroke="#4F46E5" stroke-opacity="0.65" stroke-width="1.2" />
+      <circle cx="815" cy="83" r="4.5" fill="#818CF8" />
+      <text x="829" y="87.5" fill="#CBD5E1" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13">127.0.0.1:8899/mcp/all</text>
+      <rect x="1064" y="72" width="52" height="22" rx="11" fill="#064E3B" stroke="#10B981" stroke-opacity="0.5" stroke-width="1" />
+      <text x="1090" y="86.5" text-anchor="middle" fill="#34D399" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10.5" font-weight="700">LIVE</text>
+
+      <!-- Stack Item 1: Built-in Toolsets -->
+      <rect x="796" y="120" width="332" height="72" rx="13" fill="#111A2E" stroke="#334155" stroke-opacity="0.65" stroke-width="1.1" />
+      <rect x="812" y="138" width="36" height="36" rx="10" fill="#162B47" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="1" />
+      <text x="830" y="160.5" text-anchor="middle" fill="#38BDF8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700">MCP</text>
+      <text x="862" y="152" fill="#F1F5F9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14.5" font-weight="700">Built-in Local Toolsets</text>
+      <text x="862" y="172" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12">Files · Git · Shell · Diagnostics · Hot reload</text>
+
+      <!-- Stack Item 2: Policy Guard -->
+      <rect x="796" y="204" width="332" height="72" rx="13" fill="#111A2E" stroke="#334155" stroke-opacity="0.65" stroke-width="1.1" />
+      <rect x="812" y="222" width="36" height="36" rx="10" fill="#231D47" stroke="#818CF8" stroke-opacity="0.45" stroke-width="1" />
+      <text x="830" y="244.5" text-anchor="middle" fill="#A5B4FC" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700">PG</text>
+      <text x="862" y="236" fill="#F1F5F9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14.5" font-weight="700">Zero-Trust Policy Guard</text>
+      <text x="862" y="256" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12">RW/RO roots · Ask approvals · 30d audit log</text>
+
+      <!-- Stack Item 3: Multi-Client Gateway (Emerald Highlight) -->
+      <rect x="796" y="288" width="332" height="72" rx="13" fill="url(#card-green)" stroke="#10B981" stroke-opacity="0.42" stroke-width="1.2" />
+      <rect x="812" y="306" width="36" height="36" rx="10" fill="#0B332A" stroke="#34D399" stroke-opacity="0.5" stroke-width="1" />
+      <text x="830" y="328.5" text-anchor="middle" fill="#34D399" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700">GW</text>
+      <text x="862" y="320" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14.5" font-weight="700">Unified Multi-Client Hub</text>
+      <text x="862" y="340" fill="#34D399" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="500">Claude · Cursor · Windsurf · Web AI · API</text>
+    </g>
+  </g>
+</svg>

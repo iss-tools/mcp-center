@@ -1,0 +1,25 @@
+{
+  "name": "@iss-ai/mcp-center-shared",
+  "version": "0.1.0",
+  "private": true,
+  "description": "mcp-center 的领域模型：配置、上游注册、工具目录与运行状态",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}

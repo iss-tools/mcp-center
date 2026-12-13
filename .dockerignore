@@ -1,0 +1,17 @@
+.git
+.github
+.husky
+.DS_Store
+node_modules
+**/node_modules
+dist
+**/dist
+apps/electron/out
+apps/electron/release
+apps/electron/resources
+docs
+*.log
+*.tgz
+.env
+.env.*
+coverage

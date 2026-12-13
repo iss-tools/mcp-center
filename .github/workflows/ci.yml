@@ -1,0 +1,50 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.3
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      # 只跑「可能出错」的规则；格式由 prettier 守住，避免两者互相打架。
+      - name: 格式检查
+        run: pnpm run format:check
+
+      - name: Lint
+        run: pnpm run lint
+
+      # typecheck 内部已先执行 pnpm -r build，不再单独重复构建。
+      - name: 构建与类型检查
+        run: pnpm run typecheck
+
+      - name: 单元测试
+        run: pnpm test
+
+      - name: 端到端（中继 + 中心 + 控制台）
+        run: pnpm run test:e2e:auto

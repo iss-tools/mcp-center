@@ -1,0 +1,26 @@
+{
+  "name": "@iss-ai/mcp-center-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  },
+  "description": "mcp-center 后台工作进程：按 channel 分房间的本地中继，把 HTTP JSON-RPC 转发给中心",
+  "bin": {
+    "mcp-center-worker": "dist/index.js"
+  }
+}

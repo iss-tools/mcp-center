@@ -1,0 +1,28 @@
+{
+  "name": "@iss-ai/mcp-center-electron",
+  "version": "0.1.0",
+  "private": true,
+  "description": "mcp-center 桌面端（Electron 壳、本地服务托管与多平台打包）",
+  "type": "module",
+  "main": "dist/main.js",
+  "scripts": {
+    "dev": "pnpm run build && electron .",
+    "start": "electron .",
+    "build": "tsc -p tsconfig.json && node scripts/build-preload.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "icons": "node scripts/generate-icons.mjs",
+    "bundle": "node scripts/prepare-bundle.mjs",
+    "pack": "pnpm run build && pnpm run bundle && electron-builder --dir",
+    "dist": "pnpm run build && pnpm run bundle && electron-builder",
+    "dist:mac": "pnpm run build && pnpm run bundle && electron-builder --mac",
+    "dist:win": "pnpm run build && pnpm run bundle && electron-builder --win",
+    "dist:linux": "pnpm run build && pnpm run bundle && electron-builder --linux"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.12",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.3"
+  }
+}
