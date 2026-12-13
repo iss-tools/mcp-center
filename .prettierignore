@@ -8,3 +8,5 @@ coverage/
 .workbuddy/
 pnpm-lock.yaml
 CHANGELOG.md
+videos/
+marketing/

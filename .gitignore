@@ -29,6 +29,11 @@ apps/electron/release/
 !/runtime/.gitkeep
 .runtime/
 .plugins/*
+
+# AI Generation
+videos/*
+marketing/*
+
 # Logs
 npm-debug.log*
 yarn-debug.log*
