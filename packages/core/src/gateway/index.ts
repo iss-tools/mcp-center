@@ -1,5 +1,11 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
-import { endpointAllowsTool, splitQualifiedTool, type CatalogTool } from '@iss-ai/mcp-center-shared'
+import {
+  endpointAllowsTool,
+  sanitizeArguments,
+  splitQualifiedTool,
+  summarizeToolResult,
+  type CatalogTool
+} from '@iss-ai/mcp-center-shared'
 import type { AuditLogger } from '../audit/logger.js'
 import { toolAllowed, type Discovery } from '../discovery/index.js'
 import { isFlatView, viewTools, type ToolView } from '../endpoint/index.js'
@@ -131,6 +137,8 @@ export class Gateway {
           tool: qualified,
           serverId: entry.id,
           operation: 'execute',
+          arguments: sanitizeArguments(args),
+          result: summarizeToolResult(result),
           message: result.isError ? 'MCP 工具返回错误' : 'MCP 工具调用完成',
           durationMs: Date.now() - started
         })
@@ -148,6 +156,8 @@ export class Gateway {
           tool: qualified,
           serverId: entry.id,
           operation: 'execute',
+          arguments: sanitizeArguments(args),
+          result: message,
           message,
           durationMs: Date.now() - started
         })

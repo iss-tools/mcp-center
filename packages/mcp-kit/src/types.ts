@@ -10,6 +10,8 @@ export interface McpLogInput {
   tool: string
   operation: Operation
   serverId?: string
+  arguments?: Record<string, unknown>
+  result?: string
   message: string
   durationMs?: number
 }

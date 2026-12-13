@@ -17,6 +17,25 @@ const activePanel = ref<'audit' | 'commands'>('audit')
 // ── 审计日志 ─────────────────────────────────────────────────────────────────
 const level = ref<'all' | 'audit' | 'info' | 'warn' | 'error'>('all')
 const query = ref('')
+const expandedAuditId = ref<string | null>(null)
+
+function hasAuditPayload(entry: LogEntry): boolean {
+  return Boolean(
+    (entry.arguments && Object.keys(entry.arguments).length > 0) || entry.result || entry.command || entry.target
+  )
+}
+
+function formatJson(value: unknown, pretty = true): string {
+  try {
+    return pretty ? JSON.stringify(value, null, 2) : JSON.stringify(value)
+  } catch {
+    return String(value)
+  }
+}
+
+function toggleExpandAudit(id: string): void {
+  expandedAuditId.value = expandedAuditId.value === id ? null : id
+}
 
 const levels = computed(() => [
   { value: 'all' as const, label: t('logs.level.all') },
@@ -31,7 +50,8 @@ const filtered = computed(() => {
   return center.logs.value.filter((entry) => {
     if (level.value !== 'all' && entry.level !== level.value) return false
     if (!keyword) return true
-    return [entry.tool, entry.message, entry.command, entry.target, entry.decision]
+    const argsText = entry.arguments ? formatJson(entry.arguments, false) : ''
+    return [entry.tool, entry.message, entry.command, entry.target, entry.decision, argsText, entry.result]
       .filter(Boolean)
       .some((value) => String(value).toLowerCase().includes(keyword))
   })
@@ -253,9 +273,10 @@ watch(activePanel, (tab) => {
         </div>
 
         <div v-else class="scroll-thin max-h-[620px] overflow-auto">
-          <table class="w-full min-w-[760px] text-left text-xs">
+          <table class="w-full min-w-[780px] text-left text-xs">
             <thead class="sticky top-0 z-10 bg-card">
               <tr class="border-b text-[10px] uppercase tracking-wider text-muted-foreground">
+                <th class="w-8 px-3 py-3 font-medium"></th>
                 <th class="px-4 py-3 font-medium">{{ t('logs.col.time') }}</th>
                 <th class="px-4 py-3 font-medium">{{ t('logs.col.tool') }}</th>
                 <th class="px-4 py-3 font-medium">{{ t('logs.col.operation') }}</th>
@@ -265,40 +286,86 @@ watch(activePanel, (tab) => {
               </tr>
             </thead>
             <tbody class="divide-y">
-              <tr v-for="entry in filtered" :key="entry.id" class="hover:bg-secondary/40">
-                <td class="whitespace-nowrap px-4 py-3 text-[11px] text-muted-foreground">
-                  {{ formatTime(entry.time) }}
-                </td>
-                <td class="whitespace-nowrap px-4 py-3">
-                  <span class="mono font-medium">{{ entry.tool }}</span>
-                </td>
-                <td class="whitespace-nowrap px-4 py-3 text-muted-foreground">{{ entry.operation }}</td>
-                <td class="whitespace-nowrap px-4 py-3">
-                  <span class="rounded-full border px-2 py-0.5 text-[10px]" :class="levelTone(entry)">
-                    {{ decisionLabel(entry.decision) }}
-                  </span>
-                </td>
-                <td class="max-w-[360px] px-4 py-3">
-                  <p class="truncate" :title="entry.message">{{ entry.message }}</p>
-                  <code
-                    v-if="entry.command"
-                    class="mono mt-0.5 block truncate text-[10px] text-muted-foreground"
-                    :title="entry.command"
-                  >
-                    {{ entry.command }}
-                  </code>
-                  <code
-                    v-else-if="entry.target"
-                    class="mono mt-0.5 block truncate text-[10px] text-muted-foreground"
-                    :title="entry.target"
-                  >
-                    {{ entry.target }}
-                  </code>
-                </td>
-                <td class="whitespace-nowrap px-4 py-3 text-right text-[11px] text-muted-foreground">
-                  {{ entry.durationMs !== undefined ? `${entry.durationMs} ms` : '—' }}
-                </td>
-              </tr>
+              <template v-for="entry in filtered" :key="entry.id">
+                <tr class="cursor-pointer hover:bg-secondary/40" @click="toggleExpandAudit(entry.id)">
+                  <td class="px-3 py-3 text-muted-foreground">
+                    <ChevronDown v-if="expandedAuditId === entry.id" class="h-3.5 w-3.5" />
+                    <ChevronRight v-else-if="hasAuditPayload(entry)" class="h-3.5 w-3.5" />
+                  </td>
+                  <td class="whitespace-nowrap px-4 py-3 text-[11px] text-muted-foreground">
+                    {{ formatTime(entry.time) }}
+                  </td>
+                  <td class="whitespace-nowrap px-4 py-3">
+                    <span class="mono font-medium">{{ entry.tool }}</span>
+                  </td>
+                  <td class="whitespace-nowrap px-4 py-3 text-muted-foreground">{{ entry.operation }}</td>
+                  <td class="whitespace-nowrap px-4 py-3">
+                    <span class="rounded-full border px-2 py-0.5 text-[10px]" :class="levelTone(entry)">
+                      {{ decisionLabel(entry.decision) }}
+                    </span>
+                  </td>
+                  <td class="max-w-[360px] px-4 py-3">
+                    <p class="truncate" :title="entry.message">{{ entry.message }}</p>
+                    <code
+                      v-if="entry.command"
+                      class="mono mt-0.5 block truncate text-[10px] text-muted-foreground"
+                      :title="entry.command"
+                    >
+                      {{ entry.command }}
+                    </code>
+                    <code
+                      v-else-if="entry.target"
+                      class="mono mt-0.5 block truncate text-[10px] text-muted-foreground"
+                      :title="entry.target"
+                    >
+                      {{ entry.target }}
+                    </code>
+                    <code
+                      v-else-if="entry.arguments && Object.keys(entry.arguments).length > 0"
+                      class="mono mt-0.5 block truncate text-[10px] text-muted-foreground"
+                      :title="formatJson(entry.arguments, false)"
+                    >
+                      {{ formatJson(entry.arguments, false) }}
+                    </code>
+                  </td>
+                  <td class="whitespace-nowrap px-4 py-3 text-right text-[11px] text-muted-foreground">
+                    {{ entry.durationMs !== undefined ? `${entry.durationMs} ms` : '—' }}
+                  </td>
+                </tr>
+                <tr v-if="expandedAuditId === entry.id" class="bg-secondary/20">
+                  <td colspan="7" class="px-4 py-3">
+                    <div class="space-y-3 text-[11px]">
+                      <div v-if="entry.command" class="rounded-lg border bg-slate-950 p-3">
+                        <p class="text-[10px] uppercase tracking-wider text-slate-400">command</p>
+                        <code class="mono mt-1 block break-all text-[11px] text-slate-100">{{ entry.command }}</code>
+                      </div>
+                      <div v-if="entry.target" class="rounded-lg border bg-secondary/40 p-3">
+                        <p class="text-[10px] uppercase tracking-wider text-muted-foreground">target</p>
+                        <code class="mono mt-1 block break-all text-[11px] text-foreground">{{ entry.target }}</code>
+                      </div>
+                      <div v-if="entry.arguments && Object.keys(entry.arguments).length > 0">
+                        <p class="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                          {{ t('logs.detail.arguments') }}
+                        </p>
+                        <pre
+                          class="mono max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-lg border bg-secondary/40 p-3 text-[11px] text-foreground"
+                          >{{ formatJson(entry.arguments) }}</pre>
+                      </div>
+                      <div v-if="entry.result">
+                        <p class="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                          {{ t('logs.detail.result') }}
+                        </p>
+                        <pre
+                          class="mono max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-lg border bg-slate-950 p-3 text-[11px] text-slate-100"
+                          >{{ entry.result }}</pre>
+                      </div>
+                      <p v-if="!hasAuditPayload(entry)" class="text-muted-foreground">
+                        {{ t('logs.detail.noPayload') }}
+                      </p>
+                    </div>
+                  </td>
+                </tr>
+              </template>
             </tbody>
           </table>
         </div>

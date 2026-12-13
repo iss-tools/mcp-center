@@ -64,6 +64,26 @@ function operationLabel(value: string): string {
   return t('common.op.read')
 }
 
+function shouldShowArgs(item: ApprovalRequest): boolean {
+  const args = item.arguments
+  if (!args) return false
+  const keys = Object.keys(args)
+  if (keys.length === 0) return false
+  if (item.command && keys.length === 1 && keys[0] === 'command' && args.command === item.command) {
+    return false
+  }
+  return true
+}
+
+function formatArgs(args?: Record<string, unknown>): string {
+  if (!args) return ''
+  try {
+    return JSON.stringify(args, null, 2)
+  } catch {
+    return String(args)
+  }
+}
+
 function remaining(item: ApprovalRequest): string {
   const ms = new Date(item.expiresAt).getTime() - now.value
   if (ms <= 0) return t('approvals.expired')
@@ -259,6 +279,12 @@ watch(stackEl, (el) => {
           </div>
           <div v-else-if="item.targetPath" class="max-h-20 overflow-auto rounded-lg border bg-secondary/50 px-2.5 py-2">
             <code class="mono block break-all text-[11px] text-foreground">{{ item.targetPath }}</code>
+          </div>
+          <div v-if="shouldShowArgs(item)" class="rounded-lg border bg-secondary/40 px-2.5 py-2">
+            <p class="text-[10px] font-medium text-muted-foreground">{{ t('approvals.arguments') }}</p>
+            <pre class="mono mt-1 max-h-28 overflow-auto whitespace-pre-wrap break-all text-[11px] text-foreground">{{
+              formatArgs(item.arguments)
+            }}</pre>
           </div>
 
           <div class="flex items-center justify-between gap-2 pt-0.5">

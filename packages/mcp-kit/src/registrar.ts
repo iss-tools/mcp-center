@@ -1,5 +1,5 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
-import type { Operation } from '@iss-ai/mcp-center-shared'
+import { sanitizeArguments, summarizeToolResult, type Operation } from '@iss-ai/mcp-center-shared'
 import type { z } from 'zod'
 import type { McpDeps, McpTool } from './types.js'
 import { fail } from './reply.js'
@@ -31,6 +31,7 @@ export function createToolRegistrar(deps: McpDeps): ToolRegistrar {
       operation,
       async handler(args) {
         const started = Date.now()
+        const safeArgs = sanitizeArguments(args)
         try {
           const result = await handler(args)
           deps.log({
@@ -38,6 +39,8 @@ export function createToolRegistrar(deps: McpDeps): ToolRegistrar {
             tool: name,
             serverId: deps.serverId,
             operation,
+            arguments: safeArgs,
+            result: summarizeToolResult(result),
             message: result.isError ? '工具执行失败' : '工具执行完成',
             durationMs: Date.now() - started
           })
@@ -49,6 +52,8 @@ export function createToolRegistrar(deps: McpDeps): ToolRegistrar {
             tool: name,
             serverId: deps.serverId,
             operation,
+            arguments: safeArgs,
+            result: message,
             message,
             durationMs: Date.now() - started
           })

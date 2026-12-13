@@ -9,6 +9,7 @@ export interface ApprovalInput {
   reason: string
   command?: string
   targetPath?: string
+  arguments?: Record<string, unknown>
   ruleId?: string
 }
 
@@ -39,6 +40,7 @@ export class ApprovalQueue {
       cwd: input.cwd,
       command: input.command,
       targetPath: input.targetPath,
+      arguments: input.arguments,
       reason: input.reason,
       ruleId: input.ruleId
     }

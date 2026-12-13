@@ -21,6 +21,10 @@ export interface LogEntry {
   approved?: boolean
   command?: string
   target?: string
+  /** 脱敏截断后的工具调用入参。 */
+  arguments?: Record<string, unknown>
+  /** 工具执行返回摘要（截断后的纯文本/JSON）。 */
+  result?: string
   message: string
   durationMs?: number
   approvalId?: string
@@ -39,6 +43,8 @@ export interface ApprovalRequest {
   cwd: string
   command?: string
   targetPath?: string
+  /** 脱敏截断后的工具调用入参，供审批时核对具体内容。 */
+  arguments?: Record<string, unknown>
   reason: string
   ruleId?: string
 }

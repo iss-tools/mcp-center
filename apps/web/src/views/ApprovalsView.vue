@@ -65,6 +65,24 @@ function statusTone(status: string): string {
   if (status === 'expired') return 'border-slate-200 bg-slate-50 text-slate-600'
   return 'border-amber-200 bg-amber-50 text-amber-700'
 }
+
+function hasArgs(args?: Record<string, unknown>): boolean {
+  return Boolean(args && Object.keys(args).length > 0)
+}
+
+function formatArgs(args?: Record<string, unknown>, pretty = true): string {
+  if (!args) return ''
+  try {
+    return pretty ? JSON.stringify(args, null, 2) : JSON.stringify(args)
+  } catch {
+    return String(args)
+  }
+}
+
+const expandedHistoryId = ref<string | null>(null)
+function toggleHistory(id: string): void {
+  expandedHistoryId.value = expandedHistoryId.value === id ? null : id
+}
 </script>
 
 <template>
@@ -126,6 +144,12 @@ function statusTone(status: string): string {
             <p class="text-[10px] uppercase tracking-wider text-muted-foreground">target</p>
             <code class="mono mt-1 block break-all text-xs">{{ item.targetPath }}</code>
           </div>
+          <div v-if="hasArgs(item.arguments)" class="rounded-lg border bg-secondary/40 p-3">
+            <p class="text-[10px] uppercase tracking-wider text-muted-foreground">{{ t('approvals.arguments') }}</p>
+            <pre class="mono mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">{{
+              formatArgs(item.arguments)
+            }}</pre>
+          </div>
 
           <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p class="mono min-w-0 truncate text-[10px] text-muted-foreground">cwd: {{ item.cwd }}</p>
@@ -160,30 +184,50 @@ function statusTone(status: string): string {
         <div
           v-for="item in history"
           :key="`${item.id}-history`"
-          class="flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between"
+          class="cursor-pointer p-4 transition-colors hover:bg-secondary/30"
+          @click="toggleHistory(item.id)"
         >
-          <div class="min-w-0">
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="rounded-full border px-2 py-0.5 text-[10px]" :class="statusTone(item.status)">
+          <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="rounded-full border px-2 py-0.5 text-[10px]" :class="statusTone(item.status)">
+                  {{
+                    item.status === 'allowed'
+                      ? t('approvals.status.allowed')
+                      : item.status === 'denied'
+                        ? t('approvals.status.denied')
+                        : t('approvals.status.expired')
+                  }}
+                </span>
+                <span class="mono text-xs">{{ item.tool }}</span>
+                <span class="text-[11px] text-muted-foreground">{{ formatTime(item.createdAt) }}</span>
+              </div>
+              <p
+                class="mt-1 truncate text-xs text-muted-foreground"
+                :title="
+                  item.command ||
+                  item.targetPath ||
+                  (hasArgs(item.arguments) ? formatArgs(item.arguments, false) : item.reason)
+                "
+              >
                 {{
-                  item.status === 'allowed'
-                    ? t('approvals.status.allowed')
-                    : item.status === 'denied'
-                      ? t('approvals.status.denied')
-                      : t('approvals.status.expired')
+                  item.command ||
+                  item.targetPath ||
+                  (hasArgs(item.arguments) ? formatArgs(item.arguments, false) : item.reason)
                 }}
-              </span>
-              <span class="mono text-xs">{{ item.tool }}</span>
-              <span class="text-[11px] text-muted-foreground">{{ formatTime(item.createdAt) }}</span>
+              </p>
             </div>
-            <p
-              class="mt-1 truncate text-xs text-muted-foreground"
-              :title="item.command || item.targetPath || item.reason"
-            >
-              {{ item.command || item.targetPath || item.reason }}
-            </p>
+            <span class="shrink-0 text-[10px] text-muted-foreground">{{ operationLabel(item.operation) }}</span>
           </div>
-          <span class="shrink-0 text-[10px] text-muted-foreground">{{ operationLabel(item.operation) }}</span>
+          <div
+            v-if="expandedHistoryId === item.id && hasArgs(item.arguments)"
+            class="mt-3 rounded-lg border bg-secondary/40 p-3"
+          >
+            <p class="text-[10px] uppercase tracking-wider text-muted-foreground">{{ t('approvals.arguments') }}</p>
+            <pre class="mono mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">{{
+              formatArgs(item.arguments)
+            }}</pre>
+          </div>
         </div>
       </div>
     </Card>

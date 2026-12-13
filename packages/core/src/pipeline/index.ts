@@ -1,5 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { DECISION_WEIGHT, type AppConfig, type Decision, type Operation } from '@iss-ai/mcp-center-shared'
+import {
+  DECISION_WEIGHT,
+  sanitizeArguments,
+  type AppConfig,
+  type Decision,
+  type Operation
+} from '@iss-ai/mcp-center-shared'
 import type { CallContext, ExplainResult, GuardContext, GuardResult, PluginHost } from '@iss-ai/mcp-center-plugin-sdk'
 import type { ApprovalQueue } from '../approvals/index.js'
 import type { AuditLogger } from '../audit/logger.js'
@@ -127,6 +133,7 @@ export class Pipeline {
   private async enforce(result: GuardResult, call: CallContext): Promise<GuardResult> {
     const tool = call.qualifiedTool || call.tool
     const operation: Operation = call.operation ?? 'execute'
+    const safeArgs = sanitizeArguments(call.arguments)
     const base = {
       tool,
       operation,
@@ -135,6 +142,7 @@ export class Pipeline {
       ruleId: result.ruleId,
       command: call.command,
       target: call.targetPath,
+      arguments: safeArgs,
       message: result.reason,
       level: 'audit' as const
     }
@@ -160,6 +168,7 @@ export class Pipeline {
         reason: result.reason,
         command: call.command,
         targetPath: call.targetPath,
+        arguments: safeArgs,
         ruleId: result.ruleId
       },
       this.deps.config().approvalTimeoutMs

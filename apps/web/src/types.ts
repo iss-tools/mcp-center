@@ -150,6 +150,8 @@ export interface LogEntry {
   approved?: boolean
   command?: string
   target?: string
+  arguments?: Record<string, unknown>
+  result?: string
   message: string
   durationMs?: number
   approvalId?: string
@@ -187,6 +189,7 @@ export interface ApprovalRequest {
   cwd: string
   command?: string
   targetPath?: string
+  arguments?: Record<string, unknown>
   reason: string
   ruleId?: string
 }
