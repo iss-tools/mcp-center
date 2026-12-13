@@ -41,12 +41,33 @@ watch(
   { immediate: true }
 )
 const resolvingIds = ref<Set<string>>(new Set())
+const windowFocused = ref(typeof document !== 'undefined' ? document.hasFocus() : true)
+
+function handleWindowFocus(): void {
+  windowFocused.value = true
+}
+
+function handleWindowBlur(): void {
+  windowFocused.value = false
+}
 
 let clockTimer: ReturnType<typeof setInterval> | undefined
 let unsubscribeApproval: (() => void) | undefined
 let unbindUnlock: (() => void) | undefined
 
 const MAX_VISIBLE = 3
+
+/**
+ * 避免同一条审批在两个地方同时出现：
+ * - 在主窗口已停留在「权限审批」页时，不再叠加右下角浮窗；
+ * - 在 Electron 模式下主窗口未聚焦时，由独立的桌面悬浮窗接管展示，主窗口内不再重复显示。
+ */
+const suppressed = computed(() => {
+  if (props.overlay) return false
+  if (props.activeTab === 'approvals') return true
+  if (desktop && !windowFocused.value) return true
+  return false
+})
 
 const visibleItems = computed(() =>
   center.pending.value.filter((item) => !dismissedIds.value.has(item.id)).slice(0, MAX_VISIBLE)
@@ -167,6 +188,11 @@ watch(
 onMounted(() => {
   unbindUnlock = bindApprovalSoundUnlock()
 
+  if (!props.overlay && typeof window !== 'undefined') {
+    window.addEventListener('focus', handleWindowFocus)
+    window.addEventListener('blur', handleWindowBlur)
+  }
+
   if (props.overlay && typeof ResizeObserver === 'function') {
     resizeObserver = new ResizeObserver(() => reportOverlayHeight())
     if (stackEl.value) resizeObserver.observe(stackEl.value)
@@ -180,9 +206,13 @@ onMounted(() => {
     }
     if (!soundEnabled.value) return
     // Electron 模式下避免主窗口与桌面悬浮窗重复播放提示音：
-    // 悬浮窗仅负责后台弹出时发声，主窗口仅在聚焦或非 Electron 浏览器下发声。
+    // 悬浮窗仅在可见时发声，主窗口仅在聚焦时发声；非 Electron 浏览器直接发声。
     if (desktop) {
-      if (props.overlay || document.hasFocus()) playApprovalSound()
+      if (props.overlay) {
+        if (!document.hidden) playApprovalSound()
+      } else if (document.hasFocus()) {
+        playApprovalSound()
+      }
     } else {
       playApprovalSound()
     }
@@ -191,6 +221,10 @@ onMounted(() => {
 
 onUnmounted(() => {
   stopClock()
+  if (!props.overlay && typeof window !== 'undefined') {
+    window.removeEventListener('focus', handleWindowFocus)
+    window.removeEventListener('blur', handleWindowBlur)
+  }
   resizeObserver?.disconnect()
   resizeObserver = undefined
   unsubscribeApproval?.()
@@ -209,7 +243,7 @@ watch(stackEl, (el) => {
 
 <template>
   <div
-    v-if="visibleItems.length > 0"
+    v-if="!suppressed && visibleItems.length > 0"
     ref="stackEl"
     :class="
       props.overlay

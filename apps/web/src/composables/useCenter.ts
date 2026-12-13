@@ -234,15 +234,18 @@ function connectSocket(): void {
     }
     if (message.type === 'approval') {
       const approval = message.data as ApprovalRequest
-      if (!pending.value.some((item) => item.id === approval.id)) {
+      const isNew = !pending.value.some((item) => item.id === approval.id)
+      if (isNew) {
         pending.value = [approval, ...pending.value]
       }
       if (state.value) state.value.status.pendingApprovals = pending.value.length
-      for (const listener of approvalListeners) {
-        try {
-          listener(approval)
-        } catch {
-          // ignore listener errors
+      if (isNew) {
+        for (const listener of approvalListeners) {
+          try {
+            listener(approval)
+          } catch {
+            // ignore listener errors
+          }
         }
       }
       return
