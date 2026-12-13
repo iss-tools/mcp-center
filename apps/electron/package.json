@@ -1,6 +1,6 @@
 {
   "name": "@iss-ai/mcp-center-electron",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "mcp-center 桌面端（Electron 壳、本地服务托管与多平台打包）",
   "type": "module",
