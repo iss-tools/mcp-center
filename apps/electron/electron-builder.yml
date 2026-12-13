@@ -45,6 +45,9 @@ nsis:
 linux:
   icon: build/icon.png
   category: Development
+  artifactName: mcp-center-${version}-${arch}.${ext}
   target:
     - AppImage
     - deb
+deb:
+  packageName: mcp-center
