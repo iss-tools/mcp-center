@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { UiMultiSelect, UiSelect, type MultiSelectOption, type SelectOption } from '@/components/ui/select'
+import { MultiSelect, Select, type MultiSelectOption, type SelectOption } from '@/components/ui/select'
 import Switch from '@/components/ui/switch/Switch.vue'
 import { useCenter } from '@/composables/useCenter'
 import { useI18n } from '@/composables/useI18n'
@@ -172,11 +172,11 @@ function toggleOperation(operation: PolicyOperation): void {
       </label>
       <div class="block">
         <span class="mb-1 block text-[11px] text-muted-foreground">{{ t('policy.form.decision') }}</span>
-        <UiSelect v-model="decisionModel" :options="decisions" />
+        <Select v-model="decisionModel" :options="decisions" />
       </div>
       <div v-if="props.fields.mcp" class="block">
         <span class="mb-1 block text-[11px] text-muted-foreground">{{ t('policy.form.mcp') }}</span>
-        <UiMultiSelect
+        <MultiSelect
           v-model="selectedMcps"
           :options="mcpOptions"
           :placeholder="t('policy.form.mcpPlaceholder')"
@@ -187,7 +187,7 @@ function toggleOperation(operation: PolicyOperation): void {
       </div>
       <div class="block">
         <span class="mb-1 block text-[11px] text-muted-foreground">{{ t('policy.form.tool') }}</span>
-        <UiMultiSelect
+        <MultiSelect
           v-model="selectedTools"
           :options="toolOptions"
           :placeholder="t('policy.form.toolPlaceholder')"
@@ -231,7 +231,7 @@ function toggleOperation(operation: PolicyOperation): void {
       </label>
       <div v-if="props.fields.path" class="block">
         <span class="mb-1 block text-[11px] text-muted-foreground">{{ t('policy.form.path') }}</span>
-        <UiSelect v-model="pathModel" :options="pathOptions" />
+        <Select v-model="pathModel" :options="pathOptions" />
       </div>
     </div>
 

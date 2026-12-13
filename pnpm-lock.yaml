@@ -89,6 +89,9 @@ importers:
       '@iss-ai/mcp-center-mcp-git':
         specifier: workspace:*
         version: link:../../mcps/git
+      '@iss-ai/mcp-center-mcp-kit':
+        specifier: workspace:*
+        version: link:../../packages/mcp-kit
       '@iss-ai/mcp-center-mcp-shell':
         specifier: workspace:*
         version: link:../../mcps/shell
@@ -126,6 +129,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@iss-ai/mcp-center-shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -191,12 +197,6 @@ importers:
 
   mcps/files:
     dependencies:
-      '@iss-ai/mcp-center-mcp-kit':
-        specifier: workspace:*
-        version: link:../../packages/mcp-kit
-      '@modelcontextprotocol/sdk':
-        specifier: ^1.0.0
-        version: 1.32.2(zod@3.25.76)
       zod:
         specifier: ^3.24.1
         version: 3.25.76
@@ -207,12 +207,6 @@ importers:
 
   mcps/git:
     dependencies:
-      '@iss-ai/mcp-center-mcp-kit':
-        specifier: workspace:*
-        version: link:../../packages/mcp-kit
-      '@modelcontextprotocol/sdk':
-        specifier: ^1.0.0
-        version: 1.32.2(zod@3.25.76)
       zod:
         specifier: ^3.24.1
         version: 3.25.76
@@ -223,15 +217,6 @@ importers:
 
   mcps/shell:
     dependencies:
-      '@iss-ai/mcp-center-mcp-kit':
-        specifier: workspace:*
-        version: link:../../packages/mcp-kit
-      '@iss-ai/mcp-center-shared':
-        specifier: workspace:*
-        version: link:../../packages/shared
-      '@modelcontextprotocol/sdk':
-        specifier: ^1.0.0
-        version: 1.32.2(zod@3.25.76)
       zod:
         specifier: ^3.24.1
         version: 3.25.76

@@ -1,11 +1,13 @@
-import type { McpPackage } from '@iss-ai/mcp-center-mcp-kit'
-import { registerGitTools } from './git.js'
-
-/** Git 工具集：只读用 `read` 判定，commit 这类写操作用 `execute` 判定。 */
-export const gitMcp: McpPackage = {
-  id: 'git',
-  name: 'Git 工具集',
-  description: '状态、差异、日志、分支与提交，命令同样经过策略判定',
-  guardFields: ['operation', 'command', 'path'],
-  register: registerGitTools
-}
+export { gitBranch, gitCommit, gitDiff, gitLog, gitStatus } from './actions.js'
+export {
+  gitBranchSchema,
+  gitCommitSchema,
+  gitDiffSchema,
+  gitLogSchema,
+  gitStatusSchema,
+  gitToolMap,
+  gitToolsSchema,
+  toolMap,
+  toolsSchema
+} from './schema.js'
+export type { GitContext } from './types.js'

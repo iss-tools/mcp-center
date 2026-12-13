@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { Copy, Globe, Monitor, Terminal } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Modal } from '@/components/ui/modal'
-import { UiSelect, type SelectOption } from '@/components/ui/select'
+import { Select, type SelectOption } from '@/components/ui/select'
 import { useCenter } from '@/composables/useCenter'
 import { useI18n } from '@/composables/useI18n'
 import { addressesFor, relayBase, relayState } from '@/lib/addresses'
@@ -122,7 +122,7 @@ const tabs = computed<{ key: Mode; label: string; hint: string; icon: typeof Mon
     <div class="rounded-lg border bg-secondary/40 p-3">
       <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
         <span class="shrink-0 text-xs font-medium">{{ t('guide.endpoint') }}</span>
-        <UiSelect
+        <Select
           v-model="selected"
           :options="endpointSelectOptions"
           class="mono sm:max-w-md"

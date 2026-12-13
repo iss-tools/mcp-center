@@ -55,5 +55,53 @@ export default tseslint.config(
     files: ['apps/web/**/*.{ts,vue}'],
     languageOptions: { globals: { ...globals.browser } }
   },
+  {
+    files: ['mcps/*/src/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@iss-ai/mcp-center-mcp-kit',
+              message: 'mcps/* 只放纯工具函数与 schema，禁止依赖 mcp-kit（由外层通过 adaptToolMap 适配）'
+            },
+            {
+              name: '@iss-ai/mcp-center-core',
+              message: 'mcps/* 禁止反向依赖 core'
+            },
+            {
+              name: '@iss-ai/mcp-center-plugin-sdk',
+              message: 'mcps/* 禁止依赖 plugin-sdk'
+            },
+            {
+              name: '@modelcontextprotocol/sdk',
+              message: 'mcps/* 禁止直接依赖 MCP SDK，协议层由 mcp-kit 统一收口'
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    files: ['plugins/*/src/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@iss-ai/mcp-center-core',
+              message: 'plugins/* 只依赖 plugin-sdk，禁止反向依赖 core'
+            },
+            {
+              name: '@iss-ai/mcp-center-mcp-kit',
+              message: 'plugins/* 禁止依赖 mcp-kit'
+            }
+          ]
+        }
+      ]
+    }
+  },
   prettier
 )

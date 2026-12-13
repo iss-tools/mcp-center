@@ -2,8 +2,10 @@ export { ApprovalQueue } from './approvals/index.js'
 export { CommandHistoryStore, pruneExpiredCommands } from './audit/commands.js'
 export { AuditLogger, pruneExpiredLogs } from './audit/logger.js'
 export type { LogInput } from './audit/logger.js'
+export { moveToTrash, moveToTrashAsync, pruneExpiredTrash } from './audit/trash.js'
 export { builtinDescriptors, builtinGuardFields, centerMcpPackage, createBuiltinSources } from './builtin/index.js'
 export type { BuiltinSource } from './builtin/index.js'
+export type { McpDeps, McpPackage } from '@iss-ai/mcp-center-mcp-kit'
 export {
   centerHome,
   configPath,

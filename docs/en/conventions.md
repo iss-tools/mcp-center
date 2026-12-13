@@ -9,7 +9,7 @@ Repository quality checks and release automation are standardized across the mon
 | Commit validation     | `commitlint` (Conventional Commits)                              | `commitlint.config.mjs` / `pnpm run lint:commit` |
 | Git hooks             | `husky` (`pre-commit` / `commit-msg` / `pre-push`)               | `.husky/`                                        |
 | Versioning & release  | `release-it` + `sync-version.mjs`                                | `.release-it.json` / `pnpm run release`          |
-| Release gate          | `scripts/verify-release.mjs`                                     | `pnpm run verify:release`                        |
+| Release gate          | `scripts/release/verify-release.mjs`                             | `pnpm run verify:release`                        |
 | CI & automated builds | GitHub Actions                                                   | `.github/workflows/ci.yml` / `release.yml`       |
 
 Workspace packages are declared centrally in `pnpm-workspace.yaml` and dynamically resolved via `scripts/lib/workspaces.mjs` for `commitlint`, `sync:version`, and `verify:release`.
@@ -77,3 +77,52 @@ pnpm run release          # Interactive release
   1. `verify`: validates release conventions and runs `pnpm run check`;
   2. `build-desktop`: builds desktop installers in parallel on `macos-latest`, `windows-latest`, and `ubuntu-latest`;
   3. `publish-release`: collects all platform artifacts (`.dmg`, `.zip`, `.exe`, `.AppImage`, `.deb`, `.blockmap`, `latest*.yml`) and publishes a GitHub Release with all assets attached.
+
+## Directory, Naming & Architecture Boundary Conventions
+
+### General Naming Conventions
+
+| Category                         | Convention                                                                       | Examples                                        |
+| :------------------------------- | :------------------------------------------------------------------------------- | :---------------------------------------------- |
+| Standard TS / MJS modules        | `kebab-case`, singular preferred                                                 | `server-manager.ts`, `relay-url.ts`, `api.ts`   |
+| Vue components & views           | `PascalCase`; views `*View.vue`, modals `*Modal.vue`, panels `*Panel.vue`        | `McpView.vue`, `PolicyGuardPanel.vue`           |
+| UI primitives (`components/ui/`) | Prefix-free names                                                                | `Button.vue`, `Select.vue`, `MultiSelect.vue`   |
+| Vue composables                  | `camelCase`, prefixed with `use`                                                 | `useCenter.ts`, `useI18n.ts`                    |
+| Barrel entrypoints (`index.ts`)  | Re-exports only, no business logic                                               | `mcps/*/src/index.ts`, `plugins/*/src/index.ts` |
+| Test directories & filenames     | `__tests__/` across all workspaces, named `<module>.test.ts`                     | `mcps/files/__tests__/fs.test.ts`               |
+| File size threshold              | Soft cap 400 lines, hard cap 600 lines; split by responsibility beyond threshold | `electron/src/{main,menus,strings}.ts`          |
+
+### One-Way Workspace Dependency Boundaries (Enforced by ESLint)
+
+```text
+mcps/* (zero internal deps)  |  shared / plugin-sdk
+        ↓
+     mcp-kit (adapters / registration / guard helpers)
+        ↓
+      core (registry / discovery / gateway / pipeline)   ←   plugins/* (plugin-sdk only)
+        ↓
+apps/{server, web, worker, electron}
+```
+
+- `mcps/*` must not import `@iss-ai/mcp-center-mcp-kit`, `@iss-ai/mcp-center-core`, `@iss-ai/mcp-center-plugin-sdk`, or `@modelcontextprotocol/sdk`.
+- `plugins/*` must not import `@iss-ai/mcp-center-core` or `@iss-ai/mcp-center-mcp-kit`.
+- These boundaries are enforced via `no-restricted-imports` in `eslint.config.mjs`.
+
+### Standard File Layout for `mcps/` Packages
+
+```text
+mcps/<name>/
+├── package.json          # Depends only on zod and domain-pure libraries
+├── tsconfig.json         # Extends ../../tsconfig.base.json
+├── src/
+│   ├── types.ts          # (Optional) Context, input/output, and domain record types (type-only)
+│   ├── helpers.ts        # (Optional) Internal pure algorithms/helpers shared across actions
+│   ├── actions.ts        # Pure action functions (return plain values, throw Error; no zod/MCP)
+│   ├── schema.ts         # Per-tool *Schema, toolsSchema array, toolMap record
+│   └── index.ts          # Unified barrel: re-exports types / actions / schema
+└── __tests__/
+    └── *.test.ts         # Unit tests for pure actions and schema/map
+```
+
+- Tool names follow `<prefix>_<verb>` (e.g., `fs_read`, `git_status`, `sh_run`), with matching camelCase action functions (`fsRead`, `gitStatus`, `shRun`).
+- `src/schema.ts` exports per-tool `<fn>Schema`, domain array `<domain>ToolsSchema`, and map `<domain>ToolMap`, alongside the generic aliases `toolsSchema` and `toolMap`.

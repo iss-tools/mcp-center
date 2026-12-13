@@ -1,6 +1,7 @@
 import { computed, ref, shallowRef } from 'vue'
 import { useI18n } from '@/composables/useI18n'
 import { useTheme } from '@/composables/useTheme'
+import { API_BASE, centerApi } from '@/lib/api'
 import type {
   AppConfig,
   ApprovalRequest,
@@ -14,8 +15,6 @@ import type {
   StatePayload,
   ToolCallResponse
 } from '@/types'
-
-const API_BASE = ((import.meta.env.VITE_API_BASE as string | undefined) ?? '').replace(/\/+$/, '')
 
 const state = ref<StatePayload | null>(null)
 const servers = shallowRef<ServerEntry[]>([])
@@ -97,36 +96,6 @@ function showToast(message: string): void {
   toastTimer = setTimeout(() => (toast.value = ''), 2600)
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const method = init?.method ?? 'GET'
-  const headers: Record<string, string> = {
-    accept: 'application/json',
-    ...(init?.headers as Record<string, string> | undefined)
-  }
-  if (method !== 'GET' && method !== 'HEAD') headers['x-mcp-center'] = '1'
-  if (init?.body) headers['content-type'] = 'application/json'
-
-  const response = await fetch(`${API_BASE}${path}`, { ...init, headers })
-  const text = await response.text()
-  let data: { error?: string } | null = null
-  const { t } = useI18n()
-  if (text) {
-    try {
-      data = JSON.parse(text) as { error?: string }
-    } catch {
-      // 反向代理返回 HTML 错误页、或服务端异常时，直接把状态码与片段带出来，
-      // 而不是抛 "Unexpected token '<'"。
-      throw new Error(
-        t('api.err.requestDetail', { status: response.status, detail: text.replace(/\s+/g, ' ').slice(0, 120) })
-      )
-    }
-  }
-  if (!response.ok) {
-    throw new Error(data?.error ?? t('api.err.request', { status: response.status }))
-  }
-  return data as T
-}
-
 function syncAppearance(cfg?: AppConfig): void {
   if (!cfg) return
   useTheme().syncFromConfig(cfg.theme)
@@ -149,7 +118,7 @@ async function refresh(keepLogs = false): Promise<void> {
   const seq = ++refreshSeq
   const cfgSeqAtStart = configSeq
   try {
-    const data = await request<StatePayload>('/api/state')
+    const data = await centerApi.getState()
     if (seq !== refreshSeq) return
     if (cfgSeqAtStart !== configSeq && state.value) {
       applySnapshot({ ...data, config: state.value.config }, keepLogs)
@@ -165,11 +134,11 @@ async function refresh(keepLogs = false): Promise<void> {
 
 async function refreshApprovalHistory(): Promise<void> {
   try {
-    const data = await request<{ pending: ApprovalRequest[]; history: ApprovalRequest[] }>('/api/approvals')
+    const data = await centerApi.getApprovals()
     pending.value = data.pending
     history.value = data.history
   } catch {
-    // history is optional
+    // 审批历史为可选视图数据，获取失败不阻塞主流程
   }
 }
 
@@ -244,7 +213,7 @@ function connectSocket(): void {
           try {
             listener(approval)
           } catch {
-            // ignore listener errors
+            // 忽略单个监听器的异常
           }
         }
       }
@@ -325,11 +294,7 @@ async function saveConfig(patch: Partial<AppConfig>): Promise<boolean> {
   const seq = ++configSeq
   return withBusy(async () => {
     try {
-      const result = await request<{ ok: boolean; config: AppConfig; restartRequired: boolean }>('/api/config', {
-        method: 'PUT',
-        // 只提交改动字段：整对象回写会用本地缓存的旧值覆盖服务端刚建立的隧道状态。
-        body: JSON.stringify(patch)
-      })
+      const result = await centerApi.saveConfig(patch)
       if (seq === configSeq && state.value) {
         state.value = { ...state.value, config: result.config }
         syncAppearance(result.config)
@@ -337,7 +302,6 @@ async function saveConfig(patch: Partial<AppConfig>): Promise<boolean> {
       const { t } = useI18n()
       showToast(result.restartRequired ? t('toast.savedRestart') : t('toast.saved'))
       scheduleRefresh()
-      // 返回「是否保存成功」；端口是否要重启已经在 toast 里说了，调用方不需要它。
       return true
     } catch (cause) {
       const { t } = useI18n()
@@ -351,10 +315,7 @@ async function resolveApproval(id: string, decision: 'allow' | 'deny'): Promise<
   const { t } = useI18n()
   await withBusy(async () => {
     try {
-      await request(`/api/approvals/${encodeURIComponent(id)}`, {
-        method: 'POST',
-        body: JSON.stringify({ decision })
-      })
+      await centerApi.resolveApproval(id, decision)
       pending.value = pending.value.filter((item) => item.id !== id)
       showToast(decision === 'allow' ? t('toast.approvalAllowed') : t('toast.approvalDenied'))
     } catch (cause) {
@@ -366,24 +327,18 @@ async function resolveApproval(id: string, decision: 'allow' | 'deny'): Promise<
 async function relayAction(action: 'connect' | 'disconnect' | 'reconnect'): Promise<void> {
   const { t } = useI18n()
   try {
-    await request(`/api/relay/${action}`, { method: 'POST' })
+    await centerApi.relayAction(action)
     showToast(action === 'disconnect' ? t('toast.relayDisconnected') : t('toast.relayConnecting'))
   } catch (cause) {
     showToast(cause instanceof Error ? cause.message : t('toast.actionFailed'))
   }
 }
 
-/**
- * 轮换频道密钥：旧 channel 立刻失效，中继用新密钥重连。
- * 返回是否成功，调用方据此决定要不要提示用户重新复制地址。
- */
 async function rotateChannel(): Promise<boolean> {
   const { t } = useI18n()
   return withBusy(async () => {
     try {
-      const result = await request<{ ok: boolean; channel: string }>('/api/relay/rotate-channel', {
-        method: 'POST'
-      })
+      const result = await centerApi.rotateChannel()
       showToast(result.channel ? t('toast.channelRotated') : t('toast.rotateFailed'))
       await refresh(true)
       return Boolean(result.ok)
@@ -398,9 +353,7 @@ async function localRelayAction(action: 'start' | 'stop'): Promise<boolean> {
   const { t } = useI18n()
   return withBusy(async () => {
     try {
-      const result = await request<{ ok: boolean; localRelay: { lastError?: string } }>(`/api/relay/local/${action}`, {
-        method: 'POST'
-      })
+      const result = await centerApi.localRelayAction(action)
       showToast(
         result.ok
           ? action === 'start'
@@ -421,9 +374,7 @@ async function startAuthLogin(): Promise<IngressStatus['authLogin']> {
   const { t } = useI18n()
   return withBusy(async () => {
     try {
-      const result = await request<{ ok: boolean; authLogin?: IngressStatus['authLogin'] }>('/api/ingress/auth/login', {
-        method: 'POST'
-      })
+      const result = await centerApi.startAuthLogin()
       scheduleRefresh()
       return result.authLogin
     } catch (cause) {
@@ -437,10 +388,7 @@ async function startTunnel(hostname?: string, kind?: 'quick' | 'named'): Promise
   const { t } = useI18n()
   await withBusy(async () => {
     try {
-      await request('/api/ingress/tunnel/start', {
-        method: 'POST',
-        body: JSON.stringify({ hostname: hostname?.trim() || undefined, kind })
-      })
+      await centerApi.startTunnel(hostname, kind)
       showToast(
         hostname?.trim()
           ? t('toast.tunnelStartingNamed', { hostname: hostname.trim() })
@@ -457,7 +405,7 @@ async function stopTunnel(): Promise<void> {
   const { t } = useI18n()
   await withBusy(async () => {
     try {
-      await request('/api/ingress/tunnel/stop', { method: 'POST' })
+      await centerApi.stopTunnel()
       showToast(t('toast.tunnelStopped'))
       await refresh(true)
     } catch (cause) {
@@ -471,10 +419,7 @@ async function saveCustomIngress(origin: string, useAsRelay: boolean): Promise<b
   const seq = ++configSeq
   return withBusy(async () => {
     try {
-      const result = await request<{ ok: boolean; origin: string; config: AppConfig }>('/api/ingress/custom', {
-        method: 'POST',
-        body: JSON.stringify({ origin, useAsRelay })
-      })
+      const result = await centerApi.saveCustomIngress(origin, useAsRelay)
       if (seq === configSeq && state.value) state.value = { ...state.value, config: result.config }
       showToast(t('toast.customIngressSaved', { origin: result.origin }))
       scheduleRefresh()
@@ -491,7 +436,7 @@ async function clearIngress(): Promise<void> {
   const seq = ++configSeq
   await withBusy(async () => {
     try {
-      const result = await request<{ ok: boolean; config: AppConfig }>('/api/ingress/local', { method: 'POST' })
+      const result = await centerApi.clearIngress()
       if (seq === configSeq && state.value) state.value = { ...state.value, config: result.config }
       showToast(t('toast.ingressCleared'))
       scheduleRefresh()
@@ -504,7 +449,7 @@ async function clearIngress(): Promise<void> {
 async function clearLogs(): Promise<void> {
   const { t } = useI18n()
   try {
-    await request('/api/logs', { method: 'DELETE' })
+    await centerApi.clearLogs()
     cancelLogFlush()
     logBuffer = []
     logs.value = []
@@ -515,16 +460,13 @@ async function clearLogs(): Promise<void> {
 }
 
 async function fetchCommands(date?: string, limit = 200): Promise<CommandHistoryPayload> {
-  const params = new URLSearchParams()
-  if (date) params.set('date', date)
-  params.set('limit', String(limit))
-  return request<CommandHistoryPayload>(`/api/commands?${params.toString()}`)
+  return centerApi.fetchCommands(date, limit)
 }
 
 async function refreshServers(silent = false): Promise<void> {
   const { t } = useI18n()
   try {
-    const data = await request<{ servers: ServerEntry[] }>('/api/servers')
+    const data = await centerApi.getServers()
     servers.value = data.servers
   } catch (cause) {
     if (!silent) showToast(cause instanceof Error ? cause.message : t('toast.serversLoadFailed'))
@@ -533,108 +475,75 @@ async function refreshServers(silent = false): Promise<void> {
 
 async function addServer(input: Record<string, unknown>): Promise<void> {
   const { t } = useI18n()
-  await request<{ ok: boolean; server: ServerEntry }>('/api/servers', {
-    method: 'POST',
-    body: JSON.stringify(input)
-  })
+  await centerApi.addServer(input)
   await Promise.all([refreshServers(), refresh(true)])
   showToast(t('toast.serverAdded', { id: String(input.id ?? '') }))
 }
 
-/**
- * 批量添加（粘贴一份 mcpServers 配置）。
- *
- * 服务端把一批当成一个事务：要么全进，要么一条都不写，所以这里不用处理
- * 「成功了一半」的中间态，失败时把后端给的原因原样弹出来即可。
- */
 async function importServers(list: Record<string, unknown>[]): Promise<number> {
   const { t } = useI18n()
-  const result = await request<{ ok: boolean; servers: ServerEntry[] }>('/api/servers/import', {
-    method: 'POST',
-    body: JSON.stringify({ servers: list })
-  })
+  const result = await centerApi.importServers(list)
   await Promise.all([refreshServers(), refresh(true)])
   showToast(t('toast.serversImported', { count: result.servers.length }))
   return result.servers.length
 }
 
 async function updateServer(id: string, patch: Record<string, unknown>): Promise<void> {
-  await request(`/api/servers/${encodeURIComponent(id)}`, {
-    method: 'PUT',
-    body: JSON.stringify(patch)
-  })
+  await centerApi.updateServer(id, patch)
   await Promise.all([refreshServers(), refresh(true)])
 }
 
 async function removeServer(id: string): Promise<void> {
   const { t } = useI18n()
-  await request(`/api/servers/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  await centerApi.removeServer(id)
   await Promise.all([refreshServers(), refresh(true)])
   showToast(t('toast.serverRemoved', { id }))
 }
 
 async function refreshServer(id: string): Promise<void> {
   const { t } = useI18n()
-  await request(`/api/servers/${encodeURIComponent(id)}/refresh`, { method: 'POST' })
+  await centerApi.refreshServer(id)
   await refreshServers()
   showToast(t('toast.serverRefreshing', { id }))
 }
 
 async function addEndpoint(input: Record<string, unknown>): Promise<void> {
   const { t } = useI18n()
-  await request('/api/endpoints', { method: 'POST', body: JSON.stringify(input) })
+  await centerApi.addEndpoint(input)
   await refresh(true)
   showToast(t('toast.endpointCreated', { name: String(input.name ?? input.id ?? '') }))
 }
 
 async function updateEndpoint(id: string, patch: Record<string, unknown>): Promise<void> {
-  await request(`/api/endpoints/${encodeURIComponent(id)}`, {
-    method: 'PUT',
-    body: JSON.stringify(patch)
-  })
+  await centerApi.updateEndpoint(id, patch)
   await refresh(true)
 }
 
 async function rotateEndpointChannel(id: string): Promise<void> {
   const { t } = useI18n()
-  await request(`/api/endpoints/${encodeURIComponent(id)}/rotate-channel`, { method: 'POST' })
+  await centerApi.rotateEndpointChannel(id)
   await refresh(true)
   showToast(t('toast.endpointChannelRotated', { id }))
 }
 
 async function removeEndpoint(id: string): Promise<void> {
   const { t } = useI18n()
-  await request(`/api/endpoints/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  await centerApi.removeEndpoint(id)
   await refresh(true)
   showToast(t('toast.endpointRemoved', { id }))
 }
 
-/**
- * 按出口视角取工具清单。客户端的可见名单（前缀、过滤）由服务端算，
- * 前端不复制这套规则，避免调试页与真实出口不一致。
- */
 async function endpointTools(endpointId: string): Promise<EndpointToolsPayload> {
-  return request<EndpointToolsPayload>(`/api/tools?endpoint=${encodeURIComponent(endpointId)}`)
+  return centerApi.endpointTools(endpointId)
 }
 
-/** 调试调用：`server` 按源直调，`endpoint` 按出口视角调（与客户端同规则）。 */
 async function callTool(
-  input: {
-    server?: string
-    endpoint?: string
-    tool: string
-    arguments: Record<string, unknown>
-  },
+  input: { server?: string; endpoint?: string; tool: string; arguments: Record<string, unknown> },
   options?: { signal?: AbortSignal }
 ): Promise<ToolCallResponse> {
-  return request<ToolCallResponse>('/api/tools/call', {
-    method: 'POST',
-    body: JSON.stringify(input),
-    signal: options?.signal
-  })
+  return centerApi.callTool(input, options)
 }
 
-/** 策略试算：不执行、不排队审批，只回显结论与命中规则。 */
 async function evaluatePolicy(input: {
   serverId?: string
   tool: string
@@ -644,15 +553,11 @@ async function evaluatePolicy(input: {
   targetPath?: string
   cwd?: string
 }): Promise<PolicyExplain> {
-  return request<PolicyExplain>('/api/policy/evaluate', {
-    method: 'POST',
-    body: JSON.stringify(input)
-  })
+  return centerApi.evaluatePolicy(input)
 }
 
-/** 规则命中统计，来自审计日志里带 ruleId 的条目。 */
 async function policyStats(): Promise<{ window: number; rules: PolicyStat[] }> {
-  return request<{ window: number; rules: PolicyStat[] }>('/api/policy/stats')
+  return centerApi.policyStats()
 }
 
 async function copyText(value: string, label?: string): Promise<void> {

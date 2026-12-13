@@ -43,6 +43,6 @@
   },
   "hooks": {
     "before:init": ["pnpm run check"],
-    "after:bump": ["node scripts/sync-version.mjs ${version}"]
+    "after:bump": ["node scripts/release/sync-version.mjs ${version}"]
   }
 }

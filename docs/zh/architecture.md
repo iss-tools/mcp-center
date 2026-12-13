@@ -19,7 +19,7 @@ apps/                   可独立启动的应用
 packages/               核心库（不直接对用户启动）
 ├── shared/             纯类型、常量、纯函数（零运行时依赖）
 ├── plugin-sdk/         插件契约：CenterPlugin / PluginHost / CallContext / GuardContext
-├── mcp-kit/            工具集脚手架：McpPackage、统一注册包装、路径解析、进程回收、输出裁剪
+├── mcp-kit/            工具集脚手架：McpPackage、adaptToolMap 适配器、统一注册包装、授权与路径解析
 └── core/               核心引擎：注册表、发现、网关、出口视图、策略管线、审批、审计与配置迁移
 
 mcps/                   内置工具集（以 builtin MCP 身份装配进主进程）
@@ -49,11 +49,10 @@ flowchart TB
   Electron -.托管进程.-> Server & Worker
   Web -.HTTP / WS.-> Server
   Worker -.WebSocket.-> Server
-  Server --> Core & Mcps & Plugin
+  Server --> Core & Kit & Mcps & Plugin
   Core --> Kit & Sdk
-  Mcps --> Kit
   Plugin --> Sdk
-  Kit & Sdk & Core & Server & Worker --> Shared
+  Kit & Sdk & Core & Server & Worker & Web --> Shared
 ```
 
 依赖方向严格单向：`shared → plugin-sdk → mcp-kit → core → apps/server`。`apps/web` 与 `apps/electron` 不 import 任何后端运行时源码。
@@ -64,9 +63,9 @@ flowchart TB
 | ---------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
 | `packages/shared`      | 配置 v4、出口、注册项、目录、策略、状态、工具名拆分、路径判定                                      | 不碰 IO，不感知运行时                             |
 | `packages/plugin-sdk`  | `CenterPlugin` 契约、`PluginHost`（默认值 / 归一化 / 最严合并 / 异常隔离）                         | 不含任何具体安全规则                              |
-| `packages/mcp-kit`     | `McpPackage` 契约、统一注册包装（授权 + 审计 + 耗时 + 异常转错误）、路径与进程回收                 | 不含任何具体业务工具                              |
+| `packages/mcp-kit`     | `McpPackage` 契约、`adaptToolMap` 适配、统一注册包装（授权 + 审计 + 耗时 + 异常转错误）、路径解析  | 不含任何具体业务工具                              |
 | `packages/core`        | 注册表、发现与热更新、网关调用、出口视图、审批队列、审计与命令历史、配置迁移、诊断工具（`center`） | 不监听端口、不感知 UI、不 import 具体插件或工具集 |
-| `mcps/*`               | 文件、Git、Shell 工具实现                                                                          | 不做策略判断，仅通过 registrar 发起授权           |
+| `mcps/*`               | 纯业务函数、Zod schema 与 toolMap 导出（仅依赖 `zod`）                                             | 不依赖 `mcp-kit` / `core` / MCP SDK，不做策略判断 |
 | `plugins/policy-guard` | 目录边界、命令正则、MCP/工具规则与 `explain` 试算                                                  | 不依赖 `core` 或 `server`                         |
 | `apps/server`          | stdio / Streamable HTTP / Relay 传输、控制台 API 与静态托管、Cloudflare 隧道、唯一装配点           | 不含业务策略规则                                  |
 | `apps/worker`          | channel 房间管理、`POST /mcp` JSON-RPC 转发、健康检查                                              | 不解析工具名，不缓存结果                          |
@@ -125,9 +124,9 @@ packages/core/src/
 
 通过控制台「MCP 列表」粘贴 JSON 或调用 `POST /api/servers` / `POST /api/servers/import`，即刻持久化、连接发现并广播 `notifications/tools/list_changed`。
 
-### 2. 新增内置工具集（`McpPackage`）
+### 2. 新增内置工具集（`mcps/<domain>`）
 
-在 `mcps/<domain>/src/index.ts` 实现 `McpPackage`（声明 `id`、`name`、`guardFields`、`register`），并在 `apps/server/src/index.ts` 的 `mcps` 数组中注册即可。通过 `@iss-ai/mcp-center-mcp-kit` 的 `createStandaloneProvider()`，同一工具集也可独立以 stdio 进程运行。
+在 `mcps/<domain>/src/` 按规范拆分 `types.ts`、`helpers.ts`、`actions.ts`、`schema.ts` 与 `index.ts`（仅依赖 `zod`，导出纯函数、schema 与 `<domain>ToolMap`），再在 `apps/server/src/builtin-mcps.ts` 中通过 `adaptToolMap()` 接入授权与上下文并加入 `builtinMcps` 即可。
 
 ### 3. 新增策略插件（`CenterPlugin`）
 

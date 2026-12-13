@@ -19,7 +19,7 @@ apps/                   Runnable applications
 packages/               Core libraries (not launched directly)
 ├── shared/             Pure TypeScript types, constants, and helpers (zero runtime dependencies)
 ├── plugin-sdk/         Plugin contract: CenterPlugin / PluginHost / CallContext / GuardContext
-├── mcp-kit/            Toolset scaffolding: McpPackage, unified registration, path resolution, process cleanup
+├── mcp-kit/            Toolset scaffolding: McpPackage, adaptToolMap adapter, unified registration, guard & path helpers
 └── core/               Core engine: registry, discovery, gateway, endpoints, pipeline, approvals, audit, migration
 
 mcps/                   Built-in toolsets (assembled as builtin MCPs in apps/server)
@@ -49,29 +49,28 @@ flowchart TB
   Electron -.Manages.-> Server & Worker
   Web -.HTTP / WS.-> Server
   Worker -.WebSocket.-> Server
-  Server --> Core & Mcps & Plugin
+  Server --> Core & Kit & Mcps & Plugin
   Core --> Kit & Sdk
-  Mcps --> Kit
   Plugin --> Sdk
-  Kit & Sdk & Core & Server & Worker --> Shared
+  Kit & Sdk & Core & Server & Worker & Web --> Shared
 ```
 
 Dependencies flow strictly in one direction: `shared → plugin-sdk → mcp-kit → core → apps/server`. Neither `apps/web` nor `apps/electron` imports any backend runtime code.
 
 ## Package Responsibilities
 
-| Package                | Responsibilities                                                                                                                       | Explicitly Out of Scope                                           |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| `packages/shared`      | Config v4 types, endpoints, registry, catalog, policy, status, tool-name splitting, path helpers                                       | No I/O, no runtime awareness                                      |
-| `packages/plugin-sdk`  | `CenterPlugin` contract, `PluginHost` (defaults, normalization, strictest-wins merge, fault isolation)                                 | No concrete security rules                                        |
-| `packages/mcp-kit`     | `McpPackage` contract, unified tool registration wrapper (guard + audit + timing + error normalization), process cleanup               | No concrete domain tools                                          |
-| `packages/core`        | Registry, discovery & hot reload, gateway, endpoint views, approval queue, audit & command history, v4 migration, `center` diagnostics | No HTTP/port listening, no UI awareness, no concrete plugins/mcps |
-| `mcps/*`               | Files, Git, and Shell tool implementations                                                                                             | No policy logic; delegates authorization via registrar            |
-| `plugins/policy-guard` | Directory boundaries, command regexes, MCP/tool rules, and `explain` simulation                                                        | No dependency on `core` or `server`                               |
-| `apps/server`          | stdio / Streamable HTTP / Relay transports, Console API & static UI hosting, Cloudflare tunnels, sole assembly point                   | No business policy rules                                          |
-| `apps/worker`          | Channel room management, `POST /mcp` JSON-RPC forwarding, health check                                                                 | No tool inspection, no result caching                             |
-| `apps/web`             | 16-language web console, theme switcher, forms, real-time status & approvals                                                           | No backend source imports                                         |
-| `apps/electron`        | Desktop window, lifecycle management, bundled server/worker hosting, native directory picker                                           | No protocol or policy logic                                       |
+| Package                | Responsibilities                                                                                                                         | Explicitly Out of Scope                                           |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `packages/shared`      | Config v4 types, endpoints, registry, catalog, policy, status, tool-name splitting, path helpers                                         | No I/O, no runtime awareness                                      |
+| `packages/plugin-sdk`  | `CenterPlugin` contract, `PluginHost` (defaults, normalization, strictest-wins merge, fault isolation)                                   | No concrete security rules                                        |
+| `packages/mcp-kit`     | `McpPackage` contract, `adaptToolMap` adapter, unified registration wrapper (guard + audit + timing + error normalization), path helpers | No concrete domain tools                                          |
+| `packages/core`        | Registry, discovery & hot reload, gateway, endpoint views, approval queue, audit & command history, v4 migration, `center` diagnostics   | No HTTP/port listening, no UI awareness, no concrete plugins/mcps |
+| `mcps/*`               | Pure domain functions, Zod schemas, and `toolMap` exports (`zod`-only dependency)                                                        | No `mcp-kit` / `core` / MCP SDK imports, no policy logic          |
+| `plugins/policy-guard` | Directory boundaries, command regexes, MCP/tool rules, and `explain` simulation                                                          | No dependency on `core` or `server`                               |
+| `apps/server`          | stdio / Streamable HTTP / Relay transports, Console API & static UI hosting, Cloudflare tunnels, sole assembly point                     | No business policy rules                                          |
+| `apps/worker`          | Channel room management, `POST /mcp` JSON-RPC forwarding, health check                                                                   | No tool inspection, no result caching                             |
+| `apps/web`             | 16-language web console, theme switcher, forms, real-time status & approvals                                                             | No backend source imports                                         |
+| `apps/electron`        | Desktop window, lifecycle management, bundled server/worker hosting, native directory picker                                             | No protocol or policy logic                                       |
 
 ## Key Source Layout
 
@@ -125,9 +124,9 @@ packages/core/src/
 
 Paste standard JSON in the **MCP Servers** page or call `POST /api/servers` / `POST /api/servers/import`. The server persists immediately, discovers tools, and broadcasts `notifications/tools/list_changed`.
 
-### 2. Adding a Built-in Toolset (`McpPackage`)
+### 2. Adding a Built-in Toolset (`mcps/<domain>`)
 
-Implement `McpPackage` (`id`, `name`, `guardFields`, `register`) in `mcps/<domain>/src/index.ts` and add it to the `mcps` array in `apps/server/src/index.ts`. Using `createStandaloneProvider()` from `@iss-ai/mcp-center-mcp-kit`, the same package can also run as a standalone stdio MCP server.
+Structure `mcps/<domain>/src/` into `types.ts`, `helpers.ts`, `actions.ts`, `schema.ts`, and `index.ts` (depending only on `zod`, exporting pure functions, schemas, and `<domain>ToolMap`), then adapt it with `adaptToolMap()` in `apps/server/src/builtin-mcps.ts` and add it to `builtinMcps`.
 
 ### 3. Adding a Policy Plugin (`CenterPlugin`)
 

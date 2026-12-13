@@ -4,7 +4,7 @@ import { Copy, KeyRound, Layers, Plus, RefreshCw, Trash2, Waypoints } from 'luci
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Modal } from '@/components/ui/modal'
-import { UiSelect, type SelectOption } from '@/components/ui/select'
+import { Select, type SelectOption } from '@/components/ui/select'
 import Switch from '@/components/ui/switch/Switch.vue'
 import { useCenter } from '@/composables/useCenter'
 import { useI18n } from '@/composables/useI18n'
@@ -418,7 +418,7 @@ async function remove(group: EndpointSummary): Promise<void> {
         </label>
         <div class="block">
           <span class="text-xs font-medium text-muted-foreground">{{ t('groups.form.naming') }}</span>
-          <UiSelect v-model="draft.naming" :options="namingOptions" class="mt-1.5" />
+          <Select v-model="draft.naming" :options="namingOptions" class="mt-1.5" />
         </div>
         <div class="flex items-center justify-between rounded-lg border px-4 py-2.5 sm:col-span-2">
           <div>

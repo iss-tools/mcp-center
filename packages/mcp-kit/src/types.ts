@@ -92,6 +92,8 @@ export interface McpPackage {
    * 不经过操作级授权，`operation` / `command` / `path` 永远是空的。
    */
   guardFields?: GuardField[]
+  /** 声明式工具列表（由 defineMcpPackage 填充，便于调用方直接按需复用单个工具）。 */
+  tools?: readonly import('./define.js').McpToolDefinition<any>[]
   register(registrar: ToolRegistrar, deps: McpDeps): void
 }
 

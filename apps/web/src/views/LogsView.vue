@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { ChevronDown, ChevronRight, Download, Eraser, RefreshCw, Search, Terminal } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { UiSelect, type SelectOption } from '@/components/ui/select'
+import { Select, type SelectOption } from '@/components/ui/select'
 import { useCenter } from '@/composables/useCenter'
 import { useI18n } from '@/composables/useI18n'
 import { decisionLabel, formatTime } from '@/lib/utils'
@@ -388,7 +388,7 @@ watch(activePanel, (tab) => {
         <div class="flex flex-col gap-3 border-b p-4 lg:flex-row lg:items-center lg:justify-between">
           <div class="flex flex-wrap items-center gap-2">
             <div class="w-56">
-              <UiSelect v-model="selectedDate" :options="dateOptions" :placeholder="t('logs.cmd.selectDate')" />
+              <Select v-model="selectedDate" :options="dateOptions" :placeholder="t('logs.cmd.selectDate')" />
             </div>
             <Button variant="outline" size="sm" :disabled="commandLoading" @click="loadCommands">
               <RefreshCw class="h-3.5 w-3.5" :class="commandLoading ? 'animate-spin' : ''" />

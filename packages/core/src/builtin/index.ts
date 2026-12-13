@@ -1,12 +1,13 @@
 import {
   createMcpProvider,
+  defineMcpPackage,
   type GuardField,
   type McpDeps,
   type McpPackage,
   type McpProvider
 } from '@iss-ai/mcp-center-mcp-kit'
 import type { BuiltinSourceDescriptor } from '../registry/normalize.js'
-import { registerMetaTools } from './meta.js'
+import { metaTools } from './meta.js'
 
 /**
  * 中心的诊断工具（探活、查看中心状态、只看策略结论）。
@@ -14,12 +15,12 @@ import { registerMetaTools } from './meta.js'
  * 它描述的是中心自己，不属于任何扩展包，所以留在 core 里，但和 files / git /
  * shell 一样是一个独立的源——可以单独出口，也可以从注册表里删掉。
  */
-export const centerMcpPackage: McpPackage = {
+export const centerMcpPackage: McpPackage = defineMcpPackage({
   id: 'center',
   name: '中心诊断',
   description: '探活、查看中心状态与策略结论',
-  register: registerMetaTools
-}
+  tools: metaTools
+})
 
 /** 装配用的源描述：配置默认值、v3 迁移与控制台的源列表都读它。 */
 export function builtinDescriptors(mcps: McpPackage[]): BuiltinSourceDescriptor[] {

@@ -2,11 +2,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { CenterRuntime, builtinDescriptors, centerHome, loadConfig, normalizeConfig } from '@iss-ai/mcp-center-core'
-import { filesMcp } from '@iss-ai/mcp-center-mcp-files'
-import { gitMcp } from '@iss-ai/mcp-center-mcp-git'
-import { shellMcp } from '@iss-ai/mcp-center-mcp-shell'
 import { policyGuardPlugin } from '@iss-ai/mcp-center-plugin-policy-guard'
 import { PluginHost } from '@iss-ai/mcp-center-plugin-sdk'
+import { builtinMcps } from './builtin-mcps.js'
 import { startControlServer } from './console/server.js'
 import { IngressManager } from './ingress/index.js'
 import { LocalRelaySupervisor } from './ingress/local-relay.js'
@@ -71,7 +69,7 @@ function parseArgs(argv: string[]): CliOptions {
  * 只需要在这里各加一行，引擎、控制台与配置迁移都不用动。
  */
 const plugins = new PluginHost([policyGuardPlugin])
-const mcps = [filesMcp, shellMcp, gitMcp]
+const mcps = builtinMcps
 /** 配置层也要知道内置源：默认注册项与 v3 的 local 迁移都按它展开。 */
 const configContext = { host: plugins, builtins: builtinDescriptors(mcps) }
 

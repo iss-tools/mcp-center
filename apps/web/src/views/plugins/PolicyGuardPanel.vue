@@ -2,12 +2,8 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import {
   AlertTriangle,
-  ArrowUpRight,
   ChevronDown,
   ChevronRight,
-  FlaskConical,
-  FolderLock,
-  Layers,
   Pencil,
   Plus,
   ShieldAlert,
@@ -16,23 +12,24 @@ import {
 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { UiSelect, type SelectOption } from '@/components/ui/select'
+import { Select, type SelectOption } from '@/components/ui/select'
 import Switch from '@/components/ui/switch/Switch.vue'
 import { useCenter } from '@/composables/useCenter'
 import { useI18n } from '@/composables/useI18n'
 import { localizedServerName } from '@/lib/i18n-entities'
-import { POLICY_PRESETS, presetStatus, togglePreset, type PolicyPreset } from '@/lib/policy-presets'
 import {
   pluginConfig,
   type GuardField,
   type PathScope,
   type PolicyConfig,
   type PolicyDecision,
-  type PolicyExplain,
   type PolicyRule,
   type ServerTransport
 } from '@/types'
+import PolicyPresetsCard from './PolicyPresetsCard.vue'
+import PolicyRootsCard from './PolicyRootsCard.vue'
 import PolicyRuleForm from './PolicyRuleForm.vue'
+import PolicySimulatorCard from './PolicySimulatorCard.vue'
 
 const center = useCenter()
 const { t } = useI18n()
@@ -167,7 +164,6 @@ const editingGroupKey = ref<string | null>(null)
 const draft = ref<{ group: RuleGroup; rule: PolicyRule } | null>(null)
 const draftError = ref('')
 const confirmAllowAll = ref(false)
-const presetFilter = ref<'all' | PolicyPreset['tone']>('all')
 
 const groups = computed<RuleGroup[]>(() => {
   const all = rules.value
@@ -265,12 +261,6 @@ function badgeClass(value: PolicyDecision): string {
   return 'border-amber-200 bg-amber-50 text-amber-700'
 }
 
-function decisionText(value: PolicyDecision): string {
-  if (value === 'allow') return 'text-emerald-700'
-  if (value === 'deny') return 'text-rose-600'
-  return 'text-amber-600'
-}
-
 function ruleProblem(rule: PolicyRule): string | null {
   const pattern = rule.match.command?.trim()
   if (pattern) {
@@ -342,56 +332,6 @@ const defaultDecisionOptions = computed<SelectOption<PolicyDecision>[]>(() => [
   { value: 'deny', label: t('policy.default.deny') }
 ])
 
-const outsideRootsOptions = computed<SelectOption<PolicyDecision>[]>(() => [
-  { value: 'ask', label: t('common.ask') },
-  { value: 'allow', label: t('common.allow') },
-  { value: 'deny', label: t('common.deny') }
-])
-
-const simulateServerOptions = computed<SelectOption[]>(() => [
-  { value: '', label: t('policy.simAnySource') },
-  ...servers.value.map((server) => ({
-    value: server.id,
-    label: `${server.id} (${server.transport})`
-  }))
-])
-
-const presetToneLabel = computed<Record<PolicyPreset['tone'], string>>(() => ({
-  danger: t('policy.presetTone.danger'),
-  warn: t('policy.presetTone.warn'),
-  safe: t('policy.presetTone.safe'),
-  neutral: t('policy.presetTone.neutral')
-}))
-
-function presetBadgeClass(tone: PolicyPreset['tone']): string {
-  if (tone === 'danger') return 'border-rose-200 bg-rose-50 text-rose-700'
-  if (tone === 'warn') return 'border-amber-200 bg-amber-50 text-amber-700'
-  if (tone === 'safe') return 'border-emerald-200 bg-emerald-50 text-emerald-700'
-  return 'border-slate-200 bg-slate-50 text-slate-600'
-}
-
-const presetFilterOptions = computed<{ key: 'all' | PolicyPreset['tone']; label: string }[]>(() => [
-  { key: 'all', label: t('common.all') },
-  { key: 'danger', label: t('policy.presetTone.danger') },
-  { key: 'warn', label: t('policy.presetTone.warn') },
-  { key: 'safe', label: t('policy.presetTone.safe') },
-  { key: 'neutral', label: t('policy.presetTone.neutral') }
-])
-
-const presetCards = computed(() =>
-  POLICY_PRESETS.filter((preset) => presetFilter.value === 'all' || preset.tone === presetFilter.value).map(
-    (preset) => ({
-      preset,
-      status: presetStatus(preset, rules.value)
-    })
-  )
-)
-
-function handleTogglePreset(preset: PolicyPreset): void {
-  if (!policy.value) return
-  policy.value.rules = togglePreset(preset, policy.value.rules)
-}
-
 function enableAllowAll(): void {
   if (!policy.value) return
   policy.value.enabled = false
@@ -402,33 +342,6 @@ function restoreProtection(): void {
   if (!policy.value) return
   policy.value.enabled = true
   confirmAllowAll.value = false
-}
-
-const simulate = ref({ serverId: '', tool: '', command: '', targetPath: '' })
-const simulated = ref<PolicyExplain | null>(null)
-const simulating = ref(false)
-const simulateError = ref('')
-
-async function runSimulate(): Promise<void> {
-  simulateError.value = ''
-  simulated.value = null
-  if (!simulate.value.tool.trim()) {
-    simulateError.value = t('policy.simNeedTool')
-    return
-  }
-  simulating.value = true
-  try {
-    simulated.value = await center.evaluatePolicy({
-      serverId: simulate.value.serverId || undefined,
-      tool: simulate.value.tool.trim(),
-      command: simulate.value.command.trim() || undefined,
-      targetPath: simulate.value.targetPath.trim() || undefined
-    })
-  } catch (error) {
-    simulateError.value = error instanceof Error ? error.message : String(error)
-  } finally {
-    simulating.value = false
-  }
 }
 
 onMounted(async () => {
@@ -536,96 +449,7 @@ defineExpose({ save })
       </div>
     </div>
 
-    <Card class="overflow-hidden">
-      <div class="flex flex-col gap-2 border-b p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h3 class="flex items-center gap-2 text-sm font-semibold">
-            <Layers class="h-3.5 w-3.5" />
-            {{ t('policy.presetsTitle') }}
-            <span class="text-xs font-normal text-muted-foreground">{{
-              t('policy.presetsCount', { count: POLICY_PRESETS.length })
-            }}</span>
-          </h3>
-          <p class="mt-1 text-xs text-muted-foreground">{{ t('policy.presetsDesc') }}</p>
-        </div>
-        <div class="flex shrink-0 flex-wrap gap-1">
-          <button
-            v-for="tab in presetFilterOptions"
-            :key="tab.key"
-            type="button"
-            class="rounded-full border px-2.5 py-0.5 text-[11px] transition-colors"
-            :class="
-              presetFilter === tab.key
-                ? 'border-primary bg-primary text-primary-foreground'
-                : 'border-border bg-background text-muted-foreground hover:bg-secondary'
-            "
-            @click="presetFilter = tab.key"
-          >
-            {{ tab.label }}
-          </button>
-        </div>
-      </div>
-      <div class="grid gap-3 p-4 sm:grid-cols-2">
-        <div
-          v-for="{ preset, status } in presetCards"
-          :key="preset.id"
-          class="flex flex-col justify-between gap-3 rounded-lg border p-3 transition-colors"
-          :class="status.state === 'full' ? 'border-primary/40 bg-primary/[0.03]' : 'bg-background'"
-        >
-          <div>
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex min-w-0 items-center gap-1.5">
-                <span class="truncate text-xs font-semibold">{{ t(preset.nameKey) }}</span>
-                <span
-                  class="shrink-0 rounded-full border px-1.5 py-0.5 text-[10px]"
-                  :class="presetBadgeClass(preset.tone)"
-                >
-                  {{ presetToneLabel[preset.tone] }}
-                </span>
-              </div>
-              <span class="shrink-0 text-[10px] text-muted-foreground">
-                {{ t('policy.presetMatched', { matched: status.matched, total: status.total }) }}
-              </span>
-            </div>
-            <p class="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">{{ t(preset.descriptionKey) }}</p>
-          </div>
-          <div class="flex items-center justify-between gap-2 pt-1">
-            <span
-              class="text-[11px]"
-              :class="
-                status.state === 'full'
-                  ? 'text-emerald-700'
-                  : status.state === 'partial'
-                    ? 'text-amber-700'
-                    : 'text-muted-foreground'
-              "
-            >
-              {{
-                status.state === 'full'
-                  ? t('policy.presetState.full')
-                  : status.state === 'partial'
-                    ? t('policy.presetState.partial')
-                    : t('policy.presetState.none')
-              }}
-            </span>
-            <Button
-              :variant="status.state === 'full' ? 'outline' : 'default'"
-              size="sm"
-              class="h-7 px-2.5 text-[11px]"
-              @click="handleTogglePreset(preset)"
-            >
-              {{
-                status.state === 'full'
-                  ? t('policy.presetAction.remove')
-                  : status.state === 'partial'
-                    ? t('policy.presetAction.complete')
-                    : t('policy.presetAction.enable')
-              }}
-            </Button>
-          </div>
-        </div>
-      </div>
-    </Card>
+    <PolicyPresetsCard :rules="policy.rules" @update:rules="(next) => (policy!.rules = next)" />
 
     <Card class="overflow-hidden">
       <div class="flex flex-col gap-2 border-b p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -760,103 +584,20 @@ defineExpose({ save })
 
       <div class="flex flex-col gap-2 border-t bg-secondary/20 px-4 py-3 sm:flex-row sm:items-center">
         <p class="min-w-0 flex-1 text-[11px] text-muted-foreground">{{ t('policy.defaultDecisionHint') }}</p>
-        <UiSelect v-model="policy.defaultDecision" :options="defaultDecisionOptions" class="w-40" />
+        <Select v-model="policy.defaultDecision" :options="defaultDecisionOptions" class="w-40" />
       </div>
     </Card>
 
-    <Card class="overflow-hidden">
-      <div class="flex flex-col gap-3 border-b p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h3 class="text-sm font-semibold">{{ t('policy.rootsTitle') }}</h3>
-          <p class="mt-1 text-xs text-muted-foreground">{{ t('policy.rootsDesc') }}</p>
-        </div>
-        <Button variant="outline" size="sm" @click="emit('navigate', 'system')">
-          <ArrowUpRight class="h-3.5 w-3.5" />
-          {{ t('policy.manageRoots') }}
-        </Button>
-      </div>
+    <PolicyRootsCard
+      :roots="policy.roots"
+      :outside-roots="policy.outsideRoots"
+      :enforce-read-only-roots="policy.enforceReadOnlyRoots"
+      @navigate="(tab) => emit('navigate', tab)"
+      @update:outside-roots="(value) => (policy!.outsideRoots = value)"
+      @update:enforce-read-only-roots="(value) => (policy!.enforceReadOnlyRoots = value)"
+    />
 
-      <div class="divide-y">
-        <div
-          v-for="(root, index) in policy.roots"
-          :key="`${root.path}-${index}`"
-          class="flex items-center gap-3 px-4 py-2.5"
-        >
-          <div class="rounded-lg border bg-secondary/50 p-2 text-muted-foreground">
-            <FolderLock class="h-3.5 w-3.5" />
-          </div>
-          <code class="mono min-w-0 flex-1 truncate text-xs">{{ root.path }}</code>
-          <span class="shrink-0 rounded-full border px-2 py-0.5 text-[11px] text-muted-foreground">
-            {{ root.mode === 'ro' ? t('system.ro') : t('system.rw') }}
-          </span>
-        </div>
-        <p v-if="policy.roots.length === 0" class="px-4 py-8 text-center text-xs text-muted-foreground">
-          {{ t('policy.emptyRoots') }}
-        </p>
-      </div>
-
-      <div class="grid gap-3 border-t bg-secondary/20 px-4 py-3 sm:grid-cols-2">
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-xs">{{ t('policy.outsideRoots') }}</span>
-          <UiSelect v-model="policy.outsideRoots" :options="outsideRootsOptions" class="w-28" />
-        </div>
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-xs">{{ t('policy.enforceReadOnly') }}</span>
-          <Switch v-model="policy.enforceReadOnlyRoots" />
-        </div>
-      </div>
-    </Card>
-
-    <Card class="overflow-hidden">
-      <div class="border-b p-4">
-        <h3 class="flex items-center gap-2 text-sm font-semibold">
-          <FlaskConical class="h-3.5 w-3.5" />
-          {{ t('policy.simTitle') }}
-        </h3>
-        <p class="mt-1 text-xs text-muted-foreground">{{ t('policy.simDesc') }}</p>
-        <div class="mt-3 grid gap-2 sm:grid-cols-[160px_130px_minmax(0,1fr)]">
-          <UiSelect
-            v-model="simulate.serverId"
-            :options="simulateServerOptions"
-            :placeholder="t('policy.simAnySource')"
-          />
-          <input v-model="simulate.tool" class="field mono text-xs" :placeholder="t('policy.simToolPlaceholder')" />
-          <input v-model="simulate.command" class="field mono text-xs" :placeholder="t('policy.simCmdPlaceholder')" />
-        </div>
-        <div class="mt-2 flex gap-2">
-          <input
-            v-model="simulate.targetPath"
-            class="field mono flex-1 text-xs"
-            :placeholder="t('policy.simPathPlaceholder')"
-          />
-          <Button variant="outline" size="sm" :disabled="simulating" @click="runSimulate">
-            {{ simulating ? t('policy.simRunning') : t('policy.simTitle') }}
-          </Button>
-        </div>
-      </div>
-
-      <div v-if="simulateError" class="px-4 py-3 text-xs text-rose-600">{{ simulateError }}</div>
-      <div v-else-if="simulated" class="px-4 py-3">
-        <p class="text-xs">
-          {{ t('policy.simResult') }}
-          <span class="font-medium" :class="decisionText(simulated.decision)">{{
-            decisionLabel[simulated.decision]
-          }}</span>
-          <span v-if="simulated.ruleId" class="ml-2 text-muted-foreground">{{
-            t('policy.simHitRule', { id: simulated.ruleId })
-          }}</span>
-          <span class="ml-2 text-muted-foreground">{{ simulated.reason }}</span>
-        </p>
-        <ul class="mt-2 space-y-1">
-          <li v-for="(step, index) in simulated.steps" :key="index" class="flex gap-2 text-[11px]">
-            <span class="w-20 shrink-0 text-muted-foreground">{{ step.label }}</span>
-            <span class="w-8 shrink-0" :class="decisionText(step.decision)">{{ step.decision }}</span>
-            <span class="min-w-0 flex-1 text-muted-foreground">{{ step.detail }}</span>
-          </li>
-        </ul>
-      </div>
-      <p v-else class="px-4 py-4 text-xs text-muted-foreground">{{ t('policy.simHint') }}</p>
-    </Card>
+    <PolicySimulatorCard :servers="servers" />
 
     <p v-if="notice" class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-700">
       {{ notice }}

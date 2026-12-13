@@ -16,7 +16,7 @@ import {
 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { UiSelect, type SelectOption } from '@/components/ui/select'
+import { Select, type SelectOption } from '@/components/ui/select'
 import Switch from '@/components/ui/switch/Switch.vue'
 import { useCenter } from '@/composables/useCenter'
 import { useI18n } from '@/composables/useI18n'
@@ -388,7 +388,7 @@ async function save(): Promise<void> {
             <span class="mt-1 block text-[11px] text-muted-foreground">{{ t('lang.desc') }}</span>
           </div>
           <div class="w-full shrink-0 sm:w-56">
-            <UiSelect
+            <Select
               :model-value="i18n.locale.value"
               :options="localeOptions"
               @update:model-value="selectLocale($event)"
@@ -503,7 +503,7 @@ async function save(): Promise<void> {
                 <FolderOpen class="h-3.5 w-3.5" />
               </Button>
             </div>
-            <UiSelect
+            <Select
               :model-value="root.mode"
               :options="rootModeOptions"
               @update:model-value="updateRootMode(index, $event)"

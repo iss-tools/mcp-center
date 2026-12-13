@@ -1,8 +1,68 @@
+import type {
+  AppConfig as SharedAppConfig,
+  ApprovalRequest,
+  ApprovalStatus,
+  CatalogTool as SharedCatalogTool,
+  Decision as PolicyDecision,
+  Endpoint,
+  EndpointKind,
+  EndpointNaming,
+  EndpointSummary,
+  EndpointTransport,
+  ExposureSummary,
+  IngressConfig,
+  IngressMode,
+  IngressState,
+  IngressStatus,
+  LocalRelayStatus,
+  LocaleCode,
+  LocalePreference,
+  LogEntry,
+  LogLevel,
+  Operation as PolicyOperation,
+  PluginInfo,
+  RelayStatus,
+  RuntimeStatus,
+  ServerEntry as SharedServerEntry,
+  ServerState,
+  ServerToolFilter,
+  ServerTransport,
+  StatePayload as SharedStatePayload,
+  ThemeMode
+} from '@iss-ai/mcp-center-shared'
+
+export type {
+  ApprovalRequest,
+  ApprovalStatus,
+  Endpoint,
+  EndpointKind,
+  EndpointNaming,
+  EndpointSummary,
+  EndpointTransport,
+  ExposureSummary,
+  IngressConfig,
+  IngressMode,
+  IngressState,
+  IngressStatus,
+  LocalRelayStatus,
+  LocaleCode,
+  LocalePreference,
+  LogEntry,
+  LogLevel,
+  PluginInfo,
+  PolicyDecision,
+  PolicyOperation,
+  RelayStatus,
+  RuntimeStatus,
+  ServerState,
+  ServerToolFilter,
+  ServerTransport,
+  ThemeMode
+}
+
 /** 内置执行器才能补上的判定字段；`tool` 任何来源都有，不在此列。 */
 export type GuardField = 'operation' | 'command' | 'path'
 
-export type PolicyDecision = 'allow' | 'ask' | 'deny'
-export type PolicyOperation = 'read' | 'write' | 'delete' | 'execute'
 export type PathScope = 'inside' | 'outside' | 'readonly'
 
 /** 一条规则的匹配条件，全部为 AND；字段留空表示不限制。 */
@@ -63,48 +123,9 @@ export interface PolicyStat {
   lastServer?: string
 }
 
-export type IngressMode = 'local' | 'cloudflare-quick' | 'cloudflare-named' | 'custom'
-
-export interface IngressConfig {
-  mode: IngressMode
-  publicOrigin: string
-  hostname?: string
-  tunnelName?: string
-  tunnelId?: string
-  protocol?: 'quic' | 'http2'
-  updatedAt?: string
-}
-
-export type ThemeMode = 'auto' | 'light' | 'dark'
-
-export type LocaleCode =
-  'zh-CN' | 'en' | 'ko' | 'ja' | 'fr' | 'ru' | 'de' | 'id' | 'tl' | 'sq' | 'tr' | 'my' | 'th' | 'vi' | 'pl' | 'pt'
-
-export type LocalePreference = 'auto' | LocaleCode
-
-export interface AppConfig {
-  version: number
-  workspace: string
-  uiPort: number
-  relayUrl: string
-  channel: string
-  autoConnect: boolean
-  approvalSound?: boolean
-  locale?: LocalePreference
-  theme?: ThemeMode
-  approvalTimeoutMs: number
-  shellTimeoutMs: number
-  mcpTimeoutMs: number
-  mcpProbeTimeoutMs: number
-  relayTimeoutMs: number
-  maxOutputChars: number
-  ingress: IngressConfig
+export type AppConfig = Omit<SharedAppConfig, 'servers' | 'endpoints'> & {
   servers?: ServerEntry[]
   endpoints?: Endpoint[]
-  /** 已注册插件的配置，按插件名存放。 */
-  plugins: Record<string, unknown>
-  createdAt: string
-  updatedAt: string
 }
 
 export interface DesktopSettingsState {
@@ -138,25 +159,6 @@ export function getDesktopBridge(): DesktopBridge | undefined {
   return (window as Window & { mcpCenterDesktop?: DesktopBridge }).mcpCenterDesktop
 }
 
-export type LogLevel = 'info' | 'warn' | 'error' | 'audit'
-
-export interface LogEntry {
-  id: string
-  time: string
-  level: LogLevel
-  tool: string
-  operation: PolicyOperation
-  decision?: PolicyDecision
-  approved?: boolean
-  command?: string
-  target?: string
-  arguments?: Record<string, unknown>
-  result?: string
-  message: string
-  durationMs?: number
-  approvalId?: string
-}
-
 export interface CommandRecord {
   id: string
   time: string
@@ -175,143 +177,6 @@ export interface CommandRecord {
 export interface CommandHistoryPayload {
   dates: string[]
   commands: CommandRecord[]
-}
-
-export type ApprovalStatus = 'pending' | 'allowed' | 'denied' | 'expired'
-
-export interface ApprovalRequest {
-  id: string
-  createdAt: string
-  expiresAt: string
-  status: ApprovalStatus
-  tool: string
-  operation: PolicyOperation
-  cwd: string
-  command?: string
-  targetPath?: string
-  arguments?: Record<string, unknown>
-  reason: string
-  ruleId?: string
-}
-
-export interface PluginInfo {
-  name: string
-  description: string
-  version: string
-  enabled: boolean
-  /** 插件自己生成的摘要，核心不解释具体含义。 */
-  summary?: string
-}
-
-export interface RelayStatus {
-  state: 'disconnected' | 'connecting' | 'connected' | 'error'
-  relayUrl: string
-  channel: string
-  mcpUrl: string
-  connectedAt?: string
-  lastError?: string
-  reconnects: number
-}
-
-export interface LocalRelayStatus {
-  url: string
-  port: number
-  local: boolean
-  running: boolean
-  managed: boolean
-  pid?: number
-  lastError?: string
-}
-
-export type IngressState = 'off' | 'starting' | 'running' | 'stale' | 'error'
-
-export interface IngressStatus {
-  mode: IngressMode
-  state: IngressState
-  publicOrigin: string
-  mcpUrl: string
-  managed: boolean
-  startedAt?: string
-  lastError?: string
-  binary?: string
-  version?: string
-  binaryManaged?: boolean
-  protocol?: 'quic' | 'http2'
-  kind?: 'quick' | 'named' | 'custom'
-  hostname?: string
-  tunnelName?: string
-  verifiedAt?: string
-  verifying?: boolean
-  canRenew?: boolean
-  authReady?: boolean
-  /** 控制台内发起的 Cloudflare 授权会话 */
-  authLogin?: {
-    state: 'idle' | 'pending' | 'done' | 'failed'
-    url?: string
-    startedAt?: string
-    finishedAt?: string
-    error?: string
-  }
-}
-
-/** 暴露面摘要：公网可达时，这些工具就等于半公开能力。 */
-export interface ExposureSummary {
-  public: boolean
-  origin: string
-  toolCount: number
-  highRiskTools: string[]
-}
-
-export interface RuntimeStatus {
-  version: string
-  startedAt: string
-  workspace: string
-  uiPort: number
-  localApi: string
-  configPath: string
-  toolCount: number
-  serverCount: number
-  readyServers: number
-  pendingApprovals: number
-  relay: RelayStatus
-  localRelay: LocalRelayStatus
-  ingress: IngressStatus
-  exposure: ExposureSummary
-}
-
-export type ServerTransport = 'builtin' | 'stdio' | 'http' | 'sse'
-
-export interface ServerToolFilter {
-  allow?: string[]
-  deny?: string[]
-}
-
-/** 注册项：`/api/servers` 返回的条目，附带运行态与自带出口。 */
-export interface ServerEntry {
-  id: string
-  name: string
-  description?: string
-  transport: ServerTransport
-  enabled: boolean
-  expose: boolean
-  command?: string
-  args?: string[]
-  env?: Record<string, string>
-  cwd?: string
-  url?: string
-  headers?: Record<string, string>
-  tools?: ServerToolFilter
-  tags?: string[]
-  timeoutMs?: number
-  createdAt: string
-  updatedAt: string
-  state?: ServerState
-  /** 这个 MCP 自带的出口：地址、是否可用、工具数。 */
-  endpoint?: { path: string; enabled: boolean; toolCount: number }
-  /** 这个 MCP 暴露的工具名（裸名，不带 serverId__）。 */
-  toolNames?: string[]
-  /** 这个 MCP 声明的能力面：工具带参数结构，资源与提示词只读展示。 */
-  capabilities?: ServerCapabilities
 }
 
 export interface ServerToolDetail {
@@ -343,24 +208,19 @@ export interface ServerCapabilities {
   guard: GuardField[]
 }
 
-export interface ServerState {
-  id: string
-  status: 'idle' | 'connecting' | 'ready' | 'error' | 'disabled'
-  toolCount: number
-  lastError?: string
-  lastConnectedAt?: string
-  lastRefreshAt?: string
-  latencyMs?: number
+/** 注册项：`/api/servers` 返回的条目，附带运行态与自带出口。 */
+export interface ServerEntry extends SharedServerEntry {
+  state?: ServerState
+  /** 这个 MCP 自带的出口：地址、是否可用、工具数。 */
+  endpoint?: { path: string; enabled: boolean; toolCount: number }
+  /** 这个 MCP 暴露的工具名（裸名，不带 serverId__）。 */
+  toolNames?: string[]
+  /** 这个 MCP 声明的能力面：工具带参数结构，资源与提示词只读展示。 */
+  capabilities?: ServerCapabilities
 }
 
-export interface CatalogTool {
-  serverId: string
-  serverName: string
-  tool: string
-  qualified: string
-  description: string
+export type CatalogTool = Omit<SharedCatalogTool, 'inputSchema'> & {
   inputSchema?: Record<string, unknown>
-  tags?: string[]
 }
 
 /** `POST /api/tools/call` 的返回：`result` 是原样的 MCP CallToolResult。 */
@@ -381,54 +241,9 @@ export interface EndpointToolsPayload {
   tools: CatalogTool[]
 }
 
-export type EndpointTransport = 'stdio' | 'http' | 'relay'
-export type EndpointNaming = 'auto' | 'qualified' | 'flat'
-
-/** 分组：一份「哪些 MCP 的哪些工具」的视图，挂在 stdio / http / relay 上对外提供。 */
-export interface Endpoint {
-  id: string
-  name: string
-  description?: string
-  sources: string[] | '*'
-  tools?: ServerToolFilter
-  naming: EndpointNaming
-  transports: EndpointTransport[]
-  channel?: string
-  enabled: boolean
-  createdAt: string
-  updatedAt: string
-}
-
-/** 出口的运行时摘要：分组与 MCP 自带出口共用这个形状。 */
-export interface EndpointSummary {
-  /** `mcp` 是 MCP 自带的出口，`group` 是用户建的分组。 */
-  kind: EndpointKind
-  id: string
-  name: string
-  description?: string
-  enabled: boolean
-  sources: string[]
-  /** `true` 表示包含全部 MCP（含将来新增的）。 */
-  allSources: boolean
-  naming: 'flat' | 'qualified'
-  transports: EndpointTransport[]
-  channel?: string
-  toolCount: number
-  path: string
-}
-
-export type EndpointKind = 'mcp' | 'group'
-
-export interface StatePayload {
+export type StatePayload = Omit<SharedStatePayload, 'config' | 'catalog'> & {
   config: AppConfig
-  status: RuntimeStatus
-  servers: ServerState[]
-  endpoints: EndpointSummary[]
   catalog: CatalogTool[]
-  plugins: PluginInfo[]
-  approvals: ApprovalRequest[]
-  logs: LogEntry[]
-  tools: string[]
 }
 
 export type RuntimeEvent =

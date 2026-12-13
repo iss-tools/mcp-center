@@ -1,24 +1,11 @@
-import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import {
-  BrowserWindow,
-  Menu,
-  Tray,
-  app,
-  clipboard,
-  dialog,
-  ipcMain,
-  nativeImage,
-  net,
-  screen,
-  shell,
-  utilityProcess,
-  type MenuItemConstructorOptions
-} from 'electron'
+import { BrowserWindow, Tray, app, dialog, ipcMain, net, screen, shell, utilityProcess } from 'electron'
 import { ApprovalWatcher, type ApprovalChangeEvent } from './approval-watcher.js'
+import { attachContextMenu, buildTrayMenu, createTrayIcon, resolveAppIcon, setupApplicationMenu } from './menus.js'
 import { defaultDesktopPrefs, loadDesktopPrefs, saveDesktopPrefs, type DesktopPrefs } from './prefs.js'
 import { DesktopServerManager, resolveRuntimePaths } from './server-manager.js'
+import { desktopStrings } from './strings.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const appDir = path.resolve(__dirname, '..')
@@ -42,87 +29,6 @@ let desktopPrefs: DesktopPrefs = defaultDesktopPrefs()
 let saveBoundsTimer: NodeJS.Timeout | undefined
 let pendingApprovalCount = 0
 let popupDismissed = false
-
-function desktopStrings() {
-  const isZh = app.getLocale().toLowerCase().startsWith('zh')
-  return isZh
-    ? {
-        showWindow: '显示主窗口',
-        openInBrowser: '在浏览器中打开控制台',
-        minimizeToTray: '关闭窗口时隐藏到托盘',
-        approvalPopup: '后台收到审批时在桌面右下角弹出',
-        launchAtLogin: '开机自动启动',
-        restartServer: '重启本地服务',
-        restartFailed: 'MCP Center 重启本地服务失败',
-        quit: '退出 MCP Center',
-        pickDirectory: '选择目录',
-        startupFailed: 'MCP Center 启动失败',
-        pendingTooltip: (n: number) => `MCP Center（${n} 项待审批）`,
-        menuEdit: '编辑',
-        menuView: '视图',
-        menuWindow: '窗口',
-        menuUndo: '撤销',
-        menuRedo: '重做',
-        menuCut: '剪切',
-        menuCopy: '复制',
-        menuPaste: '粘贴',
-        menuSelectAll: '全选',
-        menuReload: '重新加载',
-        menuForceReload: '强制重新加载',
-        menuToggleDevTools: '开发者工具',
-        menuResetZoom: '实际大小',
-        menuZoomIn: '放大',
-        menuZoomOut: '缩小',
-        menuFullscreen: '切换全屏',
-        menuMinimize: '最小化',
-        menuZoom: '缩放',
-        menuClose: '关闭窗口',
-        menuAbout: '关于 MCP Center',
-        menuHide: '隐藏 MCP Center',
-        menuHideOthers: '隐藏其他',
-        menuShowAll: '显示全部',
-        ctxCopyLink: '复制链接',
-        ctxOpenLink: '在浏览器中打开'
-      }
-    : {
-        showWindow: 'Show Window',
-        openInBrowser: 'Open Console in Browser',
-        minimizeToTray: 'Hide to Tray on Close',
-        approvalPopup: 'Show Floating Approval Popup on Desktop',
-        launchAtLogin: 'Launch at Login',
-        restartServer: 'Restart Local Service',
-        restartFailed: 'MCP Center failed to restart local service',
-        quit: 'Quit MCP Center',
-        pickDirectory: 'Select Directory',
-        startupFailed: 'MCP Center failed to start',
-        pendingTooltip: (n: number) => `MCP Center (${n} pending)`,
-        menuEdit: 'Edit',
-        menuView: 'View',
-        menuWindow: 'Window',
-        menuUndo: 'Undo',
-        menuRedo: 'Redo',
-        menuCut: 'Cut',
-        menuCopy: 'Copy',
-        menuPaste: 'Paste',
-        menuSelectAll: 'Select All',
-        menuReload: 'Reload',
-        menuForceReload: 'Force Reload',
-        menuToggleDevTools: 'Toggle Developer Tools',
-        menuResetZoom: 'Actual Size',
-        menuZoomIn: 'Zoom In',
-        menuZoomOut: 'Zoom Out',
-        menuFullscreen: 'Toggle Full Screen',
-        menuMinimize: 'Minimize',
-        menuZoom: 'Zoom',
-        menuClose: 'Close Window',
-        menuAbout: 'About MCP Center',
-        menuHide: 'Hide MCP Center',
-        menuHideOthers: 'Hide Others',
-        menuShowAll: 'Show All',
-        ctxCopyLink: 'Copy Link',
-        ctxOpenLink: 'Open in Browser'
-      }
-}
 
 function parseUrl(value: unknown): URL | null {
   if (typeof value !== 'string') return null
@@ -175,7 +81,7 @@ function applyLoginItemSettings(enabled: boolean): void {
       ...(process.platform === 'win32' ? { args: ['--hidden'] } : {})
     })
   } catch {
-    // ignore OS login item errors
+    // 忽略系统登录项设置异常
   }
 }
 
@@ -234,7 +140,7 @@ function persistPrefs(): void {
   try {
     saveDesktopPrefs(prefsFile, desktopPrefs)
   } catch {
-    // ignore preference write failures
+    // 忽略偏好写入异常
   }
 }
 
@@ -273,44 +179,6 @@ function scheduleSaveWindowBounds(win: BrowserWindow): void {
   }, 300)
 }
 
-function resolveAppIcon(): Electron.NativeImage | undefined {
-  const iconPath = path.join(appDir, 'build', 'icon.png')
-  if (!fs.existsSync(iconPath)) return undefined
-  const img = nativeImage.createFromPath(iconPath)
-  return img.isEmpty() ? undefined : img
-}
-
-/**
- * 托盘图标：
- * - macOS 菜单栏优先加载 build/trayTemplate.png（Electron 自动识别同目录 @2x Retina 变体，
- *   并设为 template image 以自动适配明暗顶栏）；切勿使用 data:image/svg+xml，
- *   Electron 的 nativeImage.createFromDataURL 仅支持 PNG/JPEG，传 SVG 会返回空图导致托盘占位却不可见。
- * - Windows / Linux 直接使用彩色应用 Logo。
- */
-function createTrayIcon(): Electron.NativeImage {
-  if (process.platform === 'darwin') {
-    const templatePath = path.join(appDir, 'build', 'trayTemplate.png')
-    if (fs.existsSync(templatePath)) {
-      const img = nativeImage.createFromPath(templatePath)
-      if (!img.isEmpty()) {
-        img.setTemplateImage(true)
-        return img
-      }
-    }
-    const appIcon = resolveAppIcon()
-    if (appIcon) {
-      const resized = appIcon.resize({ width: 18, height: 18, quality: 'best' })
-      resized.setTemplateImage(true)
-      return resized
-    }
-    return nativeImage.createEmpty()
-  }
-
-  const appIcon = resolveAppIcon()
-  if (appIcon) return appIcon.resize({ width: 16, height: 16, quality: 'best' })
-  return nativeImage.createEmpty()
-}
-
 function attachNavigationGuards(win: BrowserWindow, targetUrl: string): void {
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (isHttpUrl(parseUrl(url))) void shell.openExternal(url)
@@ -326,107 +194,6 @@ function attachNavigationGuards(win: BrowserWindow, targetUrl: string): void {
       }
     }
   })
-}
-
-function attachContextMenu(win: BrowserWindow): void {
-  win.webContents.on('context-menu', (_event, params) => {
-    const labels = desktopStrings()
-    const items: MenuItemConstructorOptions[] = []
-
-    if (params.isEditable) {
-      items.push(
-        { label: labels.menuUndo, role: 'undo', enabled: params.editFlags.canUndo },
-        { label: labels.menuRedo, role: 'redo', enabled: params.editFlags.canRedo },
-        { type: 'separator' },
-        { label: labels.menuCut, role: 'cut', enabled: params.editFlags.canCut },
-        { label: labels.menuCopy, role: 'copy', enabled: params.editFlags.canCopy },
-        { label: labels.menuPaste, role: 'paste', enabled: params.editFlags.canPaste },
-        { label: labels.menuSelectAll, role: 'selectAll', enabled: params.editFlags.canSelectAll }
-      )
-    } else if (params.selectionText.trim()) {
-      items.push({ label: labels.menuCopy, role: 'copy' }, { label: labels.menuSelectAll, role: 'selectAll' })
-    }
-
-    if (params.linkURL && isHttpUrl(parseUrl(params.linkURL))) {
-      if (items.length > 0) items.push({ type: 'separator' })
-      const safeLink = params.linkURL
-      items.push(
-        { label: labels.ctxCopyLink, click: () => clipboard.writeText(safeLink) },
-        { label: labels.ctxOpenLink, click: () => void shell.openExternal(safeLink) }
-      )
-    }
-
-    if (items.length > 0) {
-      Menu.buildFromTemplate(items).popup({ window: win })
-    }
-  })
-}
-
-function setupApplicationMenu(): void {
-  const labels = desktopStrings()
-  const isMac = process.platform === 'darwin'
-
-  const template: MenuItemConstructorOptions[] = [
-    ...(isMac
-      ? [
-          {
-            label: app.name,
-            submenu: [
-              { label: labels.menuAbout, role: 'about' as const },
-              { type: 'separator' as const },
-              { label: labels.menuHide, role: 'hide' as const },
-              { label: labels.menuHideOthers, role: 'hideOthers' as const },
-              { label: labels.menuShowAll, role: 'unhide' as const },
-              { type: 'separator' as const },
-              {
-                label: labels.quit,
-                accelerator: 'Cmd+Q',
-                click: () => {
-                  quitting = true
-                  app.quit()
-                }
-              }
-            ]
-          }
-        ]
-      : []),
-    {
-      label: labels.menuEdit,
-      submenu: [
-        { label: labels.menuUndo, role: 'undo' },
-        { label: labels.menuRedo, role: 'redo' },
-        { type: 'separator' },
-        { label: labels.menuCut, role: 'cut' },
-        { label: labels.menuCopy, role: 'copy' },
-        { label: labels.menuPaste, role: 'paste' },
-        { label: labels.menuSelectAll, role: 'selectAll' }
-      ]
-    },
-    {
-      label: labels.menuView,
-      submenu: [
-        { label: labels.menuReload, role: 'reload' },
-        { label: labels.menuForceReload, role: 'forceReload' },
-        ...(app.isPackaged ? [] : [{ label: labels.menuToggleDevTools, role: 'toggleDevTools' as const }]),
-        { type: 'separator' },
-        { label: labels.menuResetZoom, role: 'resetZoom' },
-        { label: labels.menuZoomIn, role: 'zoomIn' },
-        { label: labels.menuZoomOut, role: 'zoomOut' },
-        { type: 'separator' },
-        { label: labels.menuFullscreen, role: 'togglefullscreen' }
-      ]
-    },
-    {
-      label: labels.menuWindow,
-      submenu: [
-        { label: labels.menuMinimize, role: 'minimize' },
-        ...(isMac ? [{ label: labels.menuZoom, role: 'zoom' as const }] : []),
-        { label: labels.menuClose, role: 'close' }
-      ]
-    }
-  ]
-
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
 function isMainWindowActive(): boolean {
@@ -531,7 +298,7 @@ function updateApprovalIndicators(count: number, shouldBounce: boolean): void {
   try {
     app.setBadgeCount(count)
   } catch {
-    // ignore on platforms without badge support
+    // 部分平台不支持应用角标
   }
   if (process.platform === 'darwin') {
     app.dock?.setBadge(count > 0 ? String(count) : '')
@@ -593,7 +360,7 @@ function createMainWindow(targetUrl: string, options?: { startHidden?: boolean }
     bounds?.x !== undefined &&
     bounds?.y !== undefined &&
     isBoundsVisibleOnAnyDisplay({ x: bounds.x, y: bounds.y, width, height })
-  const appIcon = resolveAppIcon()
+  const appIcon = resolveAppIcon(appDir)
   const win = new BrowserWindow({
     width,
     height,
@@ -645,89 +412,54 @@ function createMainWindow(targetUrl: string, options?: { startHidden?: boolean }
   return win
 }
 
-function buildTrayMenu(): Electron.Menu {
-  const labels = desktopStrings()
-  return Menu.buildFromTemplate([
-    { label: labels.showWindow, click: () => showMainWindow() },
-    {
-      label: labels.openInBrowser,
-      click: () => {
-        if (serverUrl) void shell.openExternal(serverUrl)
+function quitApp(): void {
+  quitting = true
+  app.quit()
+}
+
+function restartLocalServer(): void {
+  void serverManager
+    .restart()
+    .then((url) => {
+      serverUrl = url
+      startApprovalWatcher(serverUrl)
+      const nextUrl = activeUiUrl()
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        void mainWindow.loadURL(nextUrl)
       }
-    },
-    { type: 'separator' },
-    {
-      label: labels.minimizeToTray,
-      type: 'checkbox',
-      checked: desktopPrefs.minimizeToTray,
-      click: (item) => {
-        updateDesktopPrefs({ minimizeToTray: item.checked })
+      if (approvalPopupWindow && !approvalPopupWindow.isDestroyed()) {
+        void approvalPopupWindow.loadURL(buildApprovalPopupUrl())
       }
-    },
-    {
-      label: labels.approvalPopup,
-      type: 'checkbox',
-      checked: desktopPrefs.approvalPopup,
-      click: (item) => {
-        updateDesktopPrefs({ approvalPopup: item.checked })
-      }
-    },
-    ...(supportsLaunchAtLogin()
-      ? [
-          {
-            label: labels.launchAtLogin,
-            type: 'checkbox' as const,
-            checked: desktopPrefs.launchAtLogin,
-            click: (item: Electron.MenuItem) => {
-              updateDesktopPrefs({ launchAtLogin: item.checked })
-            }
-          }
-        ]
-      : []),
-    { type: 'separator' },
-    {
-      label: labels.restartServer,
-      click: () => {
-        void serverManager
-          .restart()
-          .then((url) => {
-            serverUrl = url
-            startApprovalWatcher(serverUrl)
-            const nextUrl = activeUiUrl()
-            if (mainWindow && !mainWindow.isDestroyed()) {
-              void mainWindow.loadURL(nextUrl)
-            }
-            if (approvalPopupWindow && !approvalPopupWindow.isDestroyed()) {
-              void approvalPopupWindow.loadURL(buildApprovalPopupUrl())
-            }
-          })
-          .catch((err) => {
-            const message = err instanceof Error ? err.message : String(err)
-            dialog.showErrorBox(labels.restartFailed, message)
-          })
-      }
-    },
-    { type: 'separator' },
-    {
-      label: labels.quit,
-      click: () => {
-        quitting = true
-        app.quit()
-      }
-    }
-  ])
+    })
+    .catch((err) => {
+      const message = err instanceof Error ? err.message : String(err)
+      dialog.showErrorBox(desktopStrings().restartFailed, message)
+    })
 }
 
 function refreshTrayMenu(): void {
-  if (tray) tray.setContextMenu(buildTrayMenu())
+  if (!tray) return
+  tray.setContextMenu(
+    buildTrayMenu({
+      prefs: desktopPrefs,
+      supportsLaunchAtLogin: supportsLaunchAtLogin(),
+      onShowWindow: () => showMainWindow(),
+      onOpenInBrowser: () => {
+        if (serverUrl) void shell.openExternal(serverUrl)
+      },
+      onUpdatePrefs: updateDesktopPrefs,
+      onRestartServer: restartLocalServer,
+      onQuit: quitApp
+    })
+  )
 }
 
 function setupTray(): void {
   if (tray) return
-  tray = new Tray(createTrayIcon())
+  tray = new Tray(createTrayIcon(appDir))
   tray.setToolTip('MCP Center')
   tray.on('click', () => showMainWindow())
-  tray.setContextMenu(buildTrayMenu())
+  refreshTrayMenu()
 }
 
 function registerIpc(): void {
@@ -828,13 +560,13 @@ if (!singleLock) {
 
   void app.whenReady().then(async () => {
     if (process.platform === 'darwin' && !app.isPackaged) {
-      const dockIcon = resolveAppIcon()
+      const dockIcon = resolveAppIcon(appDir)
       if (dockIcon) app.dock?.setIcon(dockIcon)
     }
     prefsFile = path.join(app.getPath('userData'), 'desktop-prefs.json')
     desktopPrefs = loadDesktopPrefs(prefsFile)
     applyLoginItemSettings(desktopPrefs.launchAtLogin)
-    setupApplicationMenu()
+    setupApplicationMenu(quitApp)
     registerIpc()
     try {
       serverUrl = await serverManager.ensureStarted()

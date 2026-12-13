@@ -100,7 +100,7 @@ Returns all registered MCP servers (merged with runtime `state`, derived `endpoi
   "name": "Echo",
   "transport": "stdio",
   "command": "node",
-  "args": ["scripts/fixtures/echo-mcp.mjs"],
+  "args": ["scripts/e2e/fixtures/echo-mcp.mjs"],
   "enabled": true,
   "expose": true
 }

@@ -248,7 +248,7 @@ MCP Center 坚持 **本机/自托管数据主权** 与 **纵深防御** 设计�
 | `apps/electron`        | `@iss-ai/mcp-center-electron`            | 跨平台 Electron 桌面端壳，托管本地服务与中继进程，提供原生目录选择与多平台打包。                        |
 | `packages/shared`      | `@iss-ai/mcp-center-shared`              | 纯类型、常量与纯函数（配置 / 出口 / 注册项 / 策略 / 工具名 / 路径），零运行时依赖。                     |
 | `packages/plugin-sdk`  | `@iss-ai/mcp-center-plugin-sdk`          | 插件契约：`CenterPlugin`、`PluginHost`、`CallContext` / `GuardContext`。                                |
-| `packages/mcp-kit`     | `@iss-ai/mcp-center-mcp-kit`             | 工具集脚手架：`McpPackage` 契约、统一注册包装、路径解析、进程树回收与输出裁剪。                         |
+| `packages/mcp-kit`     | `@iss-ai/mcp-center-mcp-kit`             | 工具集脚手架：`McpPackage` 契约、`adaptToolMap` 适配、统一注册包装、授权与路径解析。                    |
 | `packages/core`        | `@iss-ai/mcp-center-core`                | 核心引擎：注册表、发现层、网关、出口视图、策略管线、审批队列、审计与命令历史、配置 v4 迁移、诊断工具。  |
 | `mcps/files`           | `@iss-ai/mcp-center-mcp-files`           | 文件工具集：`fs_list`、`fs_read`、`fs_write`、`fs_edit`、`fs_delete`。                                  |
 | `mcps/git`             | `@iss-ai/mcp-center-mcp-git`             | Git 工具集：`git_status`、`git_diff`、`git_log`、`git_branch`、`git_commit`。                           |

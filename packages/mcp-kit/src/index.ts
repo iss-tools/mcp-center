@@ -1,11 +1,18 @@
 export { createMcpProvider } from './compose.js'
-export { OutputBuffer, clipText } from './output.js'
-export { moveToTrash, moveToTrashAsync, pruneExpiredTrash, realPathFor, relativeTo, resolvePath } from './paths.js'
-export { killJobTree, runCommand, runShell } from './process.js'
+export { adaptToolMap, defineMcpPackage, defineTool, registerTools } from './define.js'
+export { authorizePath, shellQuote } from './guard.js'
+export { realPathFor, resolvePath } from './paths.js'
 export { createToolRegistrar } from './registrar.js'
 export { fail, json, ok } from './reply.js'
-export { createStandaloneProvider, standaloneDeps } from './standalone.js'
-export type { CommandRecord, GuardField, McpDeps, McpLogInput, McpPackage, McpProvider, McpTool } from './types.js'
-export type { CommandResult } from './process.js'
-export type { StandaloneOptions } from './standalone.js'
+export type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+export type {
+  AdaptToolMapOptions,
+  BeforeExecuteResult,
+  McpPackageDefinition,
+  McpToolDefinition,
+  ToolMapEntry,
+  ToolSchemaEntry
+} from './define.js'
+export type { AuthorizePathOptions, AuthorizePathResult } from './guard.js'
 export type { ToolRegistrar } from './registrar.js'
+export type { CommandRecord, GuardField, McpDeps, McpLogInput, McpPackage, McpProvider, McpTool } from './types.js'

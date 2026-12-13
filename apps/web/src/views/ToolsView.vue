@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { AlertTriangle, Check, Clock, Copy, Play, RefreshCw, Search, Square, Terminal, Wrench } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
-import { UiSelect, type SelectOption } from '@/components/ui/select'
+import { Select, type SelectOption } from '@/components/ui/select'
 import Switch from '@/components/ui/switch/Switch.vue'
 import { useCenter } from '@/composables/useCenter'
 import { useI18n } from '@/composables/useI18n'
@@ -417,7 +417,7 @@ onUnmounted(() => {
           </button>
         </div>
 
-        <UiSelect
+        <Select
           v-if="mode === 'server'"
           v-model="serverId"
           :options="serverSelectOptions"
@@ -425,7 +425,7 @@ onUnmounted(() => {
           class="w-56"
         />
 
-        <UiSelect
+        <Select
           v-else
           v-model="endpointId"
           :options="endpointSelectOptions"
@@ -539,14 +539,14 @@ onUnmounted(() => {
                   {{ field.description }}
                 </span>
                 <Switch v-if="field.kind === 'boolean' && field.required" v-model="field.flag" class="mt-1.5" />
-                <UiSelect
+                <Select
                   v-else-if="field.kind === 'boolean'"
                   :model-value="String(field.text)"
                   :options="optionalBooleanOptions"
                   class="mt-1.5"
                   @update:model-value="field.text = $event ?? ''"
                 />
-                <UiSelect
+                <Select
                   v-else-if="field.kind === 'enum'"
                   :model-value="String(field.text)"
                   :options="enumOptionsOf(field.options)"

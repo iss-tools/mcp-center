@@ -1,18 +1,10 @@
 import type { GuardContext, GuardResult, PluginHost } from '@iss-ai/mcp-center-plugin-sdk'
-import {
-  killJobTree,
-  pruneExpiredTrash,
-  type GuardField,
-  type McpDeps,
-  type McpPackage
-} from '@iss-ai/mcp-center-mcp-kit'
+import type { GuardField, McpDeps, McpPackage } from '@iss-ai/mcp-center-mcp-kit'
 import {
   VERSION,
   highRiskTools,
   mcpUrlFor,
-  normalizeEndpoint,
   parseRelayEndpoint,
-  serverEndpoint,
   wsUrlFor,
   type AppConfig,
   type ApprovalRequest,
@@ -20,8 +12,11 @@ import {
   type EndpointKind,
   type EndpointSummary,
   type ExposureSummary,
+  type IngressStatus,
+  type LocalRelayStatus,
   type LogEntry,
   type PluginInfo,
+  type RelayStatus,
   type ServerEntry,
   type ShellJob,
   type StatePayload
@@ -29,9 +24,23 @@ import {
 import { ApprovalQueue } from './approvals/index.js'
 import { CommandHistoryStore } from './audit/commands.js'
 import { AuditLogger } from './audit/logger.js'
+import { pruneExpiredTrash } from './audit/trash.js'
+import { killJobTree } from './builtin/process.js'
 import { configPath, generateChannel, normalizeConfig, saveConfig, type ConfigContext } from './config/index.js'
 import { Discovery } from './discovery/index.js'
-import { assertSingleStdio, buildView, endpointSlug, viewTools, type ToolView } from './endpoint/index.js'
+import { buildView, type ToolView } from './endpoint/index.js'
+import {
+  assertUniqueEndpointChannels,
+  buildEndpointAliases,
+  buildEndpointSummaries,
+  createEndpointRecord,
+  findEndpointById,
+  getEndpointKind,
+  listAllEndpoints,
+  removeEndpointRecord,
+  rotateEndpointChannelRecord,
+  updateEndpointRecord
+} from './endpoint/manager.js'
 import { Gateway } from './gateway/index.js'
 import { builtinDescriptors, builtinGuardFields, createBuiltinSources, type BuiltinSource } from './builtin/index.js'
 import { Pipeline } from './pipeline/index.js'
@@ -45,54 +54,7 @@ export type RuntimeEvent =
   | { type: 'catalog' }
   | { type: 'status'; data?: StatePayload['status'] }
 
-/** 入口状态；与具体隧道实现解耦，由 ingress 模块更新。 */
-export interface RelayStatus {
-  state: 'disconnected' | 'connecting' | 'connected' | 'error'
-  relayUrl: string
-  channel: string
-  mcpUrl: string
-  connectedAt?: string
-  lastError?: string
-  reconnects: number
-}
-
-export interface LocalRelayStatus {
-  url: string
-  port: number
-  local: boolean
-  running: boolean
-  managed: boolean
-  pid?: number
-  lastError?: string
-}
-
-export interface IngressStatus {
-  mode: AppConfig['ingress']['mode']
-  state: 'off' | 'starting' | 'running' | 'stale' | 'error'
-  publicOrigin: string
-  mcpUrl: string
-  managed: boolean
-  startedAt?: string
-  lastError?: string
-  binary?: string
-  version?: string
-  binaryManaged?: boolean
-  protocol?: 'quic' | 'http2'
-  kind?: 'quick' | 'named' | 'custom'
-  hostname?: string
-  tunnelName?: string
-  verifiedAt?: string
-  verifying?: boolean
-  canRenew?: boolean
-  authReady?: boolean
-  authLogin?: {
-    state: 'idle' | 'pending' | 'done' | 'failed'
-    url?: string
-    startedAt?: string
-    finishedAt?: string
-    error?: string
-  }
-}
+export type { IngressStatus, LocalRelayStatus, RelayStatus } from '@iss-ai/mcp-center-shared'
 
 /**
  * 应用层注入的东西：core 不认识任何具体的插件或工具集包。
@@ -248,7 +210,7 @@ export class CenterRuntime {
       ...normalizeConfig(patch, previous, this.configContext()),
       updatedAt: new Date().toISOString()
     }
-    this.assertUniqueEndpointChannels(next.endpoints, next.channel)
+    assertUniqueEndpointChannels(next.endpoints, next.channel)
     saveConfig(next)
     this.config = next
     this.relayStatus = {
@@ -332,23 +294,17 @@ export class CenterRuntime {
    * 不会留下指向空气的配置；反过来删光分组也不会让任何 MCP 失去入口。
    */
   allEndpoints(): Endpoint[] {
-    const groups = this.config.endpoints
-    const taken = new Set(groups.map((item) => item.id))
-    const derived = this.registry
-      .list()
-      .filter((entry) => !taken.has(entry.id))
-      .map(serverEndpoint)
-    return [...groups, ...derived]
+    return listAllEndpoints(this.config.endpoints, this.registry.list())
   }
 
   /** 按 id 找出口：分组优先，其次是 MCP 自带出口。 */
   endpointById(id: string): Endpoint | undefined {
-    return this.allEndpoints().find((item) => item.id === id)
+    return findEndpointById(this.config.endpoints, this.registry.list(), id)
   }
 
   /** 这个 id 是用户建的分组，还是 MCP 派生出来的出口。 */
   endpointKind(id: string): EndpointKind {
-    return this.config.endpoints.some((item) => item.id === id) ? 'group' : 'mcp'
+    return getEndpointKind(this.config.endpoints, id)
   }
 
   /** 出口的运行时视图：展开源、算出生效命名，目录变化时重新算。 */
@@ -364,91 +320,45 @@ export class CenterRuntime {
 
   /** 启用了独立凭证的分组映射表（`channel -> endpointId`），供中继路由锁定出口。 */
   endpointAliases(): Record<string, string> {
-    const aliases: Record<string, string> = {}
-    for (const endpoint of this.config.endpoints) {
-      if (!endpoint.enabled || !endpoint.channel) continue
-      if (endpoint.channel === this.config.channel) continue
-      aliases[endpoint.channel] = endpoint.id
-    }
-    return aliases
+    return buildEndpointAliases(this.config.endpoints, this.config.channel)
   }
 
   endpointSummaries(): EndpointSummary[] {
-    const catalog = this.discovery.catalog()
-    return this.allEndpoints().map((endpoint) => {
-      const view = buildView(endpoint, catalog)
-      return {
-        kind: this.endpointKind(endpoint.id),
-        id: endpoint.id,
-        name: endpoint.name,
-        description: endpoint.description,
-        enabled: endpoint.enabled,
-        sources: view.sources,
-        allSources: endpoint.sources === '*',
-        naming: view.naming,
-        transports: endpoint.transports,
-        ...(endpoint.channel ? { channel: endpoint.channel } : {}),
-        toolCount: viewTools(view, catalog).length,
-        path: `/mcp/${endpoint.id}`
-      }
-    })
-  }
-
-  private assertUniqueEndpointChannels(endpoints: Endpoint[], globalChannel = this.config.channel): void {
-    const seen = new Set<string>([globalChannel])
-    for (const item of endpoints) {
-      if (!item.channel) continue
-      if (seen.has(item.channel)) {
-        throw new Error('分组凭证与全局频道或其他分组重复，请更换一个')
-      }
-      seen.add(item.channel)
-    }
+    return buildEndpointSummaries(this.config.endpoints, this.registry.list(), this.discovery.catalog())
   }
 
   addEndpoint(input: unknown): Endpoint {
-    const raw = (input && typeof input === 'object' ? { ...input } : {}) as Record<string, unknown>
-    if (!raw.id) raw.id = endpointSlug(raw.name)
-    if (raw.channel === 'auto') raw.channel = generateChannel()
-    const endpoint = normalizeEndpoint(raw)
-    if (this.config.endpoints.some((item) => item.id === endpoint.id)) {
-      throw new Error(`分组 id 已存在：${endpoint.id}`)
-    }
-    if (this.registry.get(endpoint.id)) {
-      throw new Error(`「${endpoint.id}」已经是某个 MCP 的地址，分组换一个 id`)
-    }
-    const next = assertSingleStdio([...this.config.endpoints, endpoint])
-    this.assertUniqueEndpointChannels(next)
-    this.persistEndpoints(next)
+    const { endpoint, endpoints } = createEndpointRecord(
+      input,
+      this.config.endpoints,
+      (serverId) => Boolean(this.registry.get(serverId)),
+      this.config.channel
+    )
+    this.persistEndpoints(endpoints)
     return endpoint
   }
 
   updateEndpoint(id: string, patch: unknown): Endpoint {
-    const previous = this.config.endpoints.find((item) => item.id === id)
-    if (!previous) {
-      if (this.registry.get(id)) throw new Error(`${id} 是 MCP 自带出口，不能按分组编辑`)
-      throw new Error(`未找到分组：${id}`)
-    }
-    const raw = (patch && typeof patch === 'object' ? { ...patch } : {}) as Record<string, unknown>
-    if (raw.channel === 'auto') raw.channel = generateChannel()
-    // id 是地址的一部分，改它等于换一个分组，所以只接受非 id 字段的更新。
-    const endpoint = normalizeEndpoint({ ...raw, id }, previous)
-    const next = assertSingleStdio(this.config.endpoints.map((item) => (item.id === id ? endpoint : item)))
-    this.assertUniqueEndpointChannels(next)
-    this.persistEndpoints(next)
+    const { endpoint, endpoints } = updateEndpointRecord(
+      id,
+      patch,
+      this.config.endpoints,
+      (serverId) => Boolean(this.registry.get(serverId)),
+      this.config.channel
+    )
+    this.persistEndpoints(endpoints)
     return endpoint
   }
 
   /** 为分组生成或轮换专属访问凭证，旧凭证立即失效。 */
   rotateEndpointChannel(id: string): Endpoint {
-    const previous = this.config.endpoints.find((item) => item.id === id)
-    if (!previous) {
-      if (this.registry.get(id)) throw new Error(`${id} 是 MCP 自带出口，不支持分组凭证`)
-      throw new Error(`未找到分组：${id}`)
-    }
-    const endpoint = normalizeEndpoint({ id, channel: generateChannel() }, previous)
-    const next = this.config.endpoints.map((item) => (item.id === id ? endpoint : item))
-    this.assertUniqueEndpointChannels(next)
-    this.persistEndpoints(next)
+    const { endpoint, endpoints } = rotateEndpointChannelRecord(
+      id,
+      this.config.endpoints,
+      (serverId) => Boolean(this.registry.get(serverId)),
+      this.config.channel
+    )
+    this.persistEndpoints(endpoints)
     this.logger.log({
       level: 'audit',
       tool: 'endpoint',
@@ -459,12 +369,10 @@ export class CenterRuntime {
   }
 
   removeEndpoint(id: string): Endpoint {
-    const endpoint = this.config.endpoints.find((item) => item.id === id)
-    if (!endpoint) {
-      if (this.registry.get(id)) throw new Error(`${id} 是 MCP 自带出口：要关掉它，请停用或删除那个 MCP`)
-      throw new Error(`未找到分组：${id}`)
-    }
-    this.persistEndpoints(this.config.endpoints.filter((item) => item.id !== id))
+    const { endpoint, endpoints } = removeEndpointRecord(id, this.config.endpoints, (serverId) =>
+      Boolean(this.registry.get(serverId))
+    )
+    this.persistEndpoints(endpoints)
     return endpoint
   }
 
@@ -544,7 +452,7 @@ export class CenterRuntime {
   rotateChannel(): { channel: string; mcpUrl: string } {
     const previous = this.config.channel
     const next = normalizeConfig({ channel: generateChannel() }, this.config, this.configContext())
-    this.assertUniqueEndpointChannels(next.endpoints, next.channel)
+    assertUniqueEndpointChannels(next.endpoints, next.channel)
     saveConfig(next)
     this.config = next
     this.relayStatus = { ...this.relayStatus, channel: next.channel, mcpUrl: this.mcpUrl }

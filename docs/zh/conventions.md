@@ -9,7 +9,7 @@
 | 提交信息校验       | `commitlint`（Conventional Commits）                | `commitlint.config.mjs` / `pnpm run lint:commit` |
 | 本地 Git 钩子      | `husky`（`pre-commit` / `commit-msg` / `pre-push`） | `.husky/`                                        |
 | 版本同步与发版     | `release-it` + `sync-version.mjs`                   | `.release-it.json` / `pnpm run release`          |
-| 发布一致性闸门     | `scripts/verify-release.mjs`                        | `pnpm run verify:release`                        |
+| 发布一致性闸门     | `scripts/release/verify-release.mjs`                | `pnpm run verify:release`                        |
 | 持续集成与自动发版 | GitHub Actions                                      | `.github/workflows/ci.yml` / `release.yml`       |
 
 工作区目录统一在 `pnpm-workspace.yaml` 维护，`scripts/lib/workspaces.mjs` 负责动态解析供 `commitlint`、`sync:version` 与 `verify:release` 共享。
@@ -77,3 +77,52 @@ pnpm run release          # 交互式发布
   1. `verify`：校验发布规范并运行 `pnpm run check`；
   2. `build-desktop`：在 `macos-latest`、`windows-latest`、`ubuntu-latest` 上并行构建桌面端安装包；
   3. `publish-release`：汇总全部平台产物（`.dmg` / `.zip` / `.exe` / `.AppImage` / `.deb` / `.blockmap` / `latest*.yml`），自动创建 GitHub Release 并上传附件。
+
+## 目录、命名与架构边界规范
+
+### 通用命名约定
+
+| 类别                            | 规范                                                                       | 示例                                            |
+| :------------------------------ | :------------------------------------------------------------------------- | :---------------------------------------------- |
+| 普通 TS / MJS 模块              | `kebab-case`，单数优先                                                     | `server-manager.ts`、`relay-url.ts`、`api.ts`   |
+| Vue 组件与页面                  | `PascalCase`；页面用 `*View.vue`，弹窗用 `*Modal.vue`，面板用 `*Panel.vue` | `McpView.vue`、`PolicyGuardPanel.vue`           |
+| UI 基础组件（`components/ui/`） | 统一无前缀命名                                                             | `Button.vue`、`Select.vue`、`MultiSelect.vue`   |
+| Vue Composables                 | `camelCase`，以 `use` 开头                                                 | `useCenter.ts`、`useI18n.ts`                    |
+| 入口文件 `index.ts`             | 只做 `export` 转发，不堆叠业务实现                                         | `mcps/*/src/index.ts`、`plugins/*/src/index.ts` |
+| 测试目录与命名                  | 全仓统一 `__tests__/`，文件名为 `<module>.test.ts`                         | `mcps/files/__tests__/fs.test.ts`               |
+| 文件体量红线                    | 软上限 400 行、硬上限 600 行，超出按职责拆分子模块                         | `electron/src/{main,menus,strings}.ts`          |
+
+### 工作区单向依赖边界（ESLint 强制校验）
+
+```text
+mcps/* (零内部依赖)  |  shared / plugin-sdk
+        ↓
+     mcp-kit (适配器 / 注册 / 授权封装)
+        ↓
+      core (注册中心 / 发现 / 网关 / 管道)   ←   plugins/* (仅依赖 plugin-sdk)
+        ↓
+apps/{server, web, worker, electron}
+```
+
+- `mcps/*` 禁止导入 `@iss-ai/mcp-center-mcp-kit`、`@iss-ai/mcp-center-core`、`@iss-ai/mcp-center-plugin-sdk`、`@modelcontextprotocol/sdk`。
+- `plugins/*` 禁止导入 `@iss-ai/mcp-center-core`、`@iss-ai/mcp-center-mcp-kit`。
+- 上述红线已在 `eslint.config.mjs` 中通过 `no-restricted-imports` 强制守护。
+
+### `mcps/` 工具包标准文件清单
+
+```text
+mcps/<name>/
+├── package.json          # 仅依赖 zod 及该领域纯工具库
+├── tsconfig.json         # 继承 ../../tsconfig.base.json
+├── src/
+│   ├── types.ts          # （按需）Context、入参/返回值与领域记录类型（纯类型）
+│   ├── helpers.ts        # （按需）跨 action 复用的内部纯算法/底层辅助
+│   ├── actions.ts        # 纯函数实现（返回普通值，失败抛 Error，不含 zod/MCP 逻辑）
+│   ├── schema.ts         # 单工具 *Schema、toolsSchema 数组、toolMap 映射表
+│   └── index.ts          # 统一出口：转发 types / actions / schema
+└── __tests__/
+    └── *.test.ts         # 纯函数与 schema/map 单元测试
+```
+
+- 工具名使用 `<prefix>_<verb>`（如 `fs_read`、`git_status`、`sh_run`），实现函数使用对应驼峰名（`fsRead`、`gitStatus`、`shRun`）。
+- `src/schema.ts` 统一导出单工具 `<fn>Schema`、领域数组 `<domain>ToolsSchema` 与映射 `<domain>ToolMap`，并同时提供通用别名 `toolsSchema`、`toolMap`。
