@@ -282,24 +282,33 @@ function resolveAppIcon(): Electron.NativeImage | undefined {
 
 /**
  * 托盘图标：
- * - macOS 菜单栏使用单色模板图标以自动适配明暗顶栏；
+ * - macOS 菜单栏优先加载 build/trayTemplate.png（Electron 自动识别同目录 @2x Retina 变体，
+ *   并设为 template image 以自动适配明暗顶栏）；切勿使用 data:image/svg+xml，
+ *   Electron 的 nativeImage.createFromDataURL 仅支持 PNG/JPEG，传 SVG 会返回空图导致托盘占位却不可见。
  * - Windows / Linux 直接使用彩色应用 Logo。
  */
 function createTrayIcon(): Electron.NativeImage {
-  if (process.platform !== 'darwin') {
+  if (process.platform === 'darwin') {
+    const templatePath = path.join(appDir, 'build', 'trayTemplate.png')
+    if (fs.existsSync(templatePath)) {
+      const img = nativeImage.createFromPath(templatePath)
+      if (!img.isEmpty()) {
+        img.setTemplateImage(true)
+        return img
+      }
+    }
     const appIcon = resolveAppIcon()
-    if (appIcon) return appIcon.resize({ width: 16, height: 16 })
+    if (appIcon) {
+      const resized = appIcon.resize({ width: 18, height: 18, quality: 'best' })
+      resized.setTemplateImage(true)
+      return resized
+    }
+    return nativeImage.createEmpty()
   }
-  const svg =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#111827" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">' +
-    '<rect x="5" y="5" width="14" height="14" rx="4"/>' +
-    '<path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>' +
-    '<polyline points="8.5 14.5 11.5 12 8.5 9.5"/>' +
-    '<line x1="13" y1="14.5" x2="16" y2="14.5"/>' +
-    '</svg>'
-  const img = nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`)
-  if (process.platform === 'darwin') img.setTemplateImage(true)
-  return img
+
+  const appIcon = resolveAppIcon()
+  if (appIcon) return appIcon.resize({ width: 16, height: 16, quality: 'best' })
+  return nativeImage.createEmpty()
 }
 
 function attachNavigationGuards(win: BrowserWindow, targetUrl: string): void {

@@ -93,9 +93,10 @@ app.whenReady().then(async () => {
     webPreferences: { offscreen: true, contextIsolation: false, nodeIntegration: false }
   })
   await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent('<!doctype html><html><body style="margin:0;background:transparent"></body></html>'))
-  const svgDataUrl = 'data:image/svg+xml;base64,${svgBase64}'
+  const defaultSvgDataUrl = 'data:image/svg+xml;base64,${svgBase64}'
 
   for (const job of jobs) {
+    const jobSvgDataUrl = job.svgBase64 ? 'data:image/svg+xml;base64,' + job.svgBase64 : defaultSvgDataUrl
     const dataUrl = await win.webContents.executeJavaScript(\`
       new Promise((resolve, reject) => {
         const img = new Image()
@@ -121,7 +122,7 @@ app.whenReady().then(async () => {
           resolve(canvas.toDataURL('image/png'))
         }
         img.onerror = (err) => reject(err)
-        img.src = \${JSON.stringify(svgDataUrl)}
+        img.src = \${JSON.stringify(jobSvgDataUrl)}
       })
     \`)
     const base64 = dataUrl.replace(/^data:image\\/png;base64,/, '')
@@ -166,8 +167,19 @@ try {
 
   const winSizes = [16, 24, 32, 48, 64, 128, 256]
 
+  const traySvg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#000000" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">' +
+    '<rect x="5" y="5" width="14" height="14" rx="4"/>' +
+    '<path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>' +
+    '<polyline points="8.5 14.5 11.5 12 8.5 9.5"/>' +
+    '<line x1="13" y1="14.5" x2="16" y2="14.5"/>' +
+    '</svg>'
+  const traySvgBase64 = Buffer.from(traySvg).toString('base64')
+
   const jobs = [
     { out: iconPng, size: 512, scale: 1, shadow: false },
+    { out: path.join(buildDir, 'trayTemplate.png'), size: 18, scale: 1, shadow: false, svgBase64: traySvgBase64 },
+    { out: path.join(buildDir, 'trayTemplate@2x.png'), size: 36, scale: 1, shadow: false, svgBase64: traySvgBase64 },
     ...macEntries.map(([name, size]) => ({
       out: path.join(iconsetDir, name),
       size,

@@ -10,6 +10,8 @@ files:
   - '!**/*.map'
   - '!dist/preload.js'
   - build/icon.png
+  - build/trayTemplate.png
+  - build/trayTemplate@2x.png
   - package.json
 extraResources:
   - from: resources
