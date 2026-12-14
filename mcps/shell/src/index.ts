@@ -1,8 +1,11 @@
-export { shJobList, shJobOutput, shRun } from './actions.js'
+export { shJobKill, shJobList, shJobOutput, shJobWait, shRun, shWhich } from './actions.js'
 export {
+  shJobKillSchema,
   shJobListSchema,
   shJobOutputSchema,
+  shJobWaitSchema,
   shRunSchema,
+  shWhichSchema,
   shellToolMap,
   shellToolsSchema,
   toolMap,
@@ -12,7 +15,10 @@ export type {
   BackgroundJobStartResult,
   ShellCommandRecord,
   ShellContext,
+  ShellJobKillResult,
   ShellJobOutputResult,
   ShellJobRecord,
-  ShellJobSummary
+  ShellJobSummary,
+  ShellJobWaitResult,
+  ShellWhichResult
 } from './types.js'

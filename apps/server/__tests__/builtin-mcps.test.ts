@@ -81,7 +81,31 @@ describe('内置 MCP 适配层授权与安全校验', () => {
     expect(fs.readFileSync(outSecret, 'utf8')).toBe('secret-data')
   })
 
-  it('git_commit 授权时不把提交信息文本混入 command', async () => {
+  it('fs_move 与 fs_copy 分别对源路径和目标路径执行双路径授权', async () => {
+    fs.writeFileSync(path.join(tmp, 'src.txt'), 'hello', 'utf8')
+    const { tools, authorize } = buildToolHandlers()
+
+    const copyRes = await tools.get('fs_copy')!.handler({ from: 'src.txt', to: 'copied.txt' })
+    expect(copyRes.isError).toBeFalsy()
+    expect(authorize).toHaveBeenCalledWith(
+      expect.objectContaining({ operation: 'read', targetPath: path.join(tmp, 'src.txt'), tool: 'fs_copy' })
+    )
+    expect(authorize).toHaveBeenCalledWith(
+      expect.objectContaining({ operation: 'write', targetPath: path.join(tmp, 'copied.txt'), tool: 'fs_copy' })
+    )
+
+    authorize.mockClear()
+    const moveRes = await tools.get('fs_move')!.handler({ from: 'copied.txt', to: 'moved.txt' })
+    expect(moveRes.isError).toBeFalsy()
+    expect(authorize).toHaveBeenCalledWith(
+      expect.objectContaining({ operation: 'delete', targetPath: path.join(tmp, 'copied.txt'), tool: 'fs_move' })
+    )
+    expect(authorize).toHaveBeenCalledWith(
+      expect.objectContaining({ operation: 'write', targetPath: path.join(tmp, 'moved.txt'), tool: 'fs_move' })
+    )
+  })
+
+  it('git_commit / git_push / git_stash 正确拼装策略判定命令与操作级别', async () => {
     const { tools, authorize } = buildToolHandlers(async () => {
       throw new Error('stop-before-exec')
     })
@@ -101,11 +125,26 @@ describe('内置 MCP 适配层授权与安全校验', () => {
     expect(authorize).toHaveBeenLastCalledWith(
       expect.objectContaining({ operation: 'execute', command: 'git commit -a', tool: 'git_commit', serverId: 'git' })
     )
+
+    await tools.get('git_push')!.handler({ remote: 'origin', branch: 'main', force: true })
+    expect(authorize).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        operation: 'execute',
+        command: 'git push --force origin main',
+        tool: 'git_push',
+        serverId: 'git'
+      })
+    )
+
+    await tools.get('git_stash')!.handler({ action: 'list' })
+    expect(authorize).toHaveBeenLastCalledWith(
+      expect.objectContaining({ operation: 'read', command: 'git stash list', tool: 'git_stash', serverId: 'git' })
+    )
   })
 
-  it('sh_run 与 sh_job_output(kill) 必须经过 authorize 校验', async () => {
+  it('sh_run 与 sh_job_kill 必须经过 authorize 校验', async () => {
     const { tools, authorize, jobs } = buildToolHandlers(async (ctx) => {
-      if (ctx.tool === 'sh_job_output') throw new Error('策略拒绝：禁止终止')
+      if (ctx.tool === 'sh_job_kill') throw new Error('策略拒绝：禁止终止')
     })
 
     const runRes = await tools.get('sh_run')!.handler({ command: 'echo ok-auth' })
@@ -125,11 +164,11 @@ describe('内置 MCP 适配层授权与安全校验', () => {
       outputChars: 0,
       truncated: false
     })
-    const killRes = await tools.get('sh_job_output')!.handler({ jobId: 'job-1', kill: true })
+    const killRes = await tools.get('sh_job_kill')!.handler({ jobId: 'job-1' })
     expect(killRes.isError).toBe(true)
     expect((killRes.content[0] as { text: string }).text).toContain('策略拒绝')
     expect(authorize).toHaveBeenLastCalledWith(
-      expect.objectContaining({ operation: 'execute', command: 'kill job-1', tool: 'sh_job_output', serverId: 'shell' })
+      expect.objectContaining({ operation: 'execute', command: 'kill job-1', tool: 'sh_job_kill', serverId: 'shell' })
     )
   })
 })

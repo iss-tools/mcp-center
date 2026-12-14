@@ -1,3 +1,12 @@
+export {
+  createApiKeyRecord,
+  generateApiKeyToken,
+  hashApiKeyToken,
+  removeApiKeyRecord,
+  updateApiKeyRecord,
+  verifyApiKeyToken
+} from './api-keys/index.js'
+export type { CreateApiKeyInput, UpdateApiKeyInput } from './api-keys/index.js'
 export { ApprovalQueue } from './approvals/index.js'
 export { CommandHistoryStore, pruneExpiredCommands } from './audit/commands.js'
 export { AuditLogger, pruneExpiredLogs } from './audit/logger.js'

@@ -59,12 +59,12 @@
 
 首次启动即可开箱使用 4 组模块化内置 MCP 工具集：
 
-| MCP ID   | 所属包                         | 包含工具                                                        | 能力说明                                                 |
-| -------- | ------------------------------ | --------------------------------------------------------------- | -------------------------------------------------------- |
-| `files`  | `@iss-ai/mcp-center-mcp-files` | `fs_list`、`fs_read`、`fs_write`、`fs_edit`、`fs_delete`        | 受目录沙箱约束的文件浏览、读取、精准局部编辑与回收站删除 |
-| `git`    | `@iss-ai/mcp-center-mcp-git`   | `git_status`、`git_diff`、`git_log`、`git_branch`、`git_commit` | 仓库状态查询、差异对比、提交历史、分支管理与提交操作     |
-| `shell`  | `@iss-ai/mcp-center-mcp-shell` | `sh_run`、`sh_job_list`、`sh_job_output`                        | 受控命令执行、后台任务查询、完整进程树回收与输出裁剪     |
-| `center` | `@iss-ai/mcp-center-core`      | `probe_echo`、`center_info`、`policy_check`                     | 网关连通性探测、运行态信息查询与权限策略在线试算         |
+| MCP ID   | 所属包                         | 包含工具                                                                                                                                                                                                                                          | 能力说明                                                                   |
+| -------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `files`  | `@iss-ai/mcp-center-mcp-files` | `fs_list`、`fs_tree`、`fs_stat`、`fs_find`、`fs_search`、`fs_read`、`fs_write`、`fs_append`、`fs_edit`、`fs_mkdir`、`fs_move`、`fs_copy`、`fs_delete`                                                                                             | 受目录沙箱约束的浏览、目录树、查找搜索、读写追加编辑、移动复制与回收站删除 |
+| `git`    | `@iss-ai/mcp-center-mcp-git`   | `git_status`、`git_diff`、`git_log`、`git_show`、`git_blame`、`git_remote`、`git_branch`、`git_branch_delete`、`git_add`、`git_restore`、`git_reset`、`git_checkout`、`git_merge`、`git_stash`、`git_commit`、`git_fetch`、`git_pull`、`git_push` | 完整 Git 工作流：查询追溯、暂存恢复回退、分支合并储藏、提交与远端同步      |
+| `shell`  | `@iss-ai/mcp-center-mcp-shell` | `sh_which`、`sh_run`、`sh_job_list`、`sh_job_output`、`sh_job_wait`、`sh_job_kill`                                                                                                                                                                | 受控命令执行、命令检测、后台任务等待/查询/终止与进程树回收                 |
+| `center` | `@iss-ai/mcp-center-core`      | `probe_echo`、`center_info`、`policy_check`                                                                                                                                                                                                       | 网关连通性探测、运行态信息查询与权限策略在线试算                           |
 
 ## 架构概览
 
@@ -240,20 +240,20 @@ MCP Center 坚持 **本机/自托管数据主权** 与 **纵深防御** 设计�
 
 依赖方向严格单向：`shared → plugin-sdk → mcp-kit → core → apps/server`。`core` 不 import 任何具体插件或工具集，唯一装配点在 `apps/server/src/index.ts`。
 
-| 目录                   | 包名                                     | 职责                                                                                                    |
-| ---------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `apps/server`          | `@iss-ai/mcp-center-server`              | 主进程（CLI `mcp-center`）：stdio MCP、HTTP 出口、中继客户端、控制台 API 与静态资源、隧道托管与装配点。 |
-| `apps/web`             | `@iss-ai/mcp-center-web`                 | Vue 3 + Vite + Tailwind CSS + Reka UI 控制台（16 种按需懒加载语言、跟随系统/浅色/深色主题）。           |
-| `apps/worker`          | `@iss-ai/mcp-center-worker`              | 轻量中继服务：按 `channel` 分房间维护出站 WebSocket 并转发 HTTP JSON-RPC。                              |
-| `apps/electron`        | `@iss-ai/mcp-center-electron`            | 跨平台 Electron 桌面端壳，托管本地服务与中继进程，提供原生目录选择与多平台打包。                        |
-| `packages/shared`      | `@iss-ai/mcp-center-shared`              | 纯类型、常量与纯函数（配置 / 出口 / 注册项 / 策略 / 工具名 / 路径），零运行时依赖。                     |
-| `packages/plugin-sdk`  | `@iss-ai/mcp-center-plugin-sdk`          | 插件契约：`CenterPlugin`、`PluginHost`、`CallContext` / `GuardContext`。                                |
-| `packages/mcp-kit`     | `@iss-ai/mcp-center-mcp-kit`             | 工具集脚手架：`McpPackage` 契约、`adaptToolMap` 适配、统一注册包装、授权与路径解析。                    |
-| `packages/core`        | `@iss-ai/mcp-center-core`                | 核心引擎：注册表、发现层、网关、出口视图、策略管线、审批队列、审计与命令历史、配置 v4 迁移、诊断工具。  |
-| `mcps/files`           | `@iss-ai/mcp-center-mcp-files`           | 文件工具集：`fs_list`、`fs_read`、`fs_write`、`fs_edit`、`fs_delete`。                                  |
-| `mcps/git`             | `@iss-ai/mcp-center-mcp-git`             | Git 工具集：`git_status`、`git_diff`、`git_log`、`git_branch`、`git_commit`。                           |
-| `mcps/shell`           | `@iss-ai/mcp-center-mcp-shell`           | 命令工具集：`sh_run`、`sh_job_list`、`sh_job_output`。                                                  |
-| `plugins/policy-guard` | `@iss-ai/mcp-center-plugin-policy-guard` | 权限插件：目录边界、命令正则、按 MCP / 工具规则及可解释试算。                                           |
+| 目录                   | 包名                                     | 职责                                                                                                                                                                                                                                                                         |
+| ---------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/server`          | `@iss-ai/mcp-center-server`              | 主进程（CLI `mcp-center`）：stdio MCP、HTTP 出口、中继客户端、控制台 API 与静态资源、隧道托管与装配点。                                                                                                                                                                      |
+| `apps/web`             | `@iss-ai/mcp-center-web`                 | Vue 3 + Vite + Tailwind CSS + Reka UI 控制台（16 种按需懒加载语言、跟随系统/浅色/深色主题）。                                                                                                                                                                                |
+| `apps/worker`          | `@iss-ai/mcp-center-worker`              | 轻量中继服务：按 `channel` 分房间维护出站 WebSocket 并转发 HTTP JSON-RPC。                                                                                                                                                                                                   |
+| `apps/electron`        | `@iss-ai/mcp-center-electron`            | 跨平台 Electron 桌面端壳，托管本地服务与中继进程，提供原生目录选择与多平台打包。                                                                                                                                                                                             |
+| `packages/shared`      | `@iss-ai/mcp-center-shared`              | 纯类型、常量与纯函数（配置 / 出口 / 注册项 / 策略 / 工具名 / 路径），零运行时依赖。                                                                                                                                                                                          |
+| `packages/plugin-sdk`  | `@iss-ai/mcp-center-plugin-sdk`          | 插件契约：`CenterPlugin`、`PluginHost`、`CallContext` / `GuardContext`。                                                                                                                                                                                                     |
+| `packages/mcp-kit`     | `@iss-ai/mcp-center-mcp-kit`             | 工具集脚手架：`McpPackage` 契约、`adaptToolMap` 适配、统一注册包装、授权与路径解析。                                                                                                                                                                                         |
+| `packages/core`        | `@iss-ai/mcp-center-core`                | 核心引擎：注册表、发现层、网关、出口视图、策略管线、审批队列、审计与命令历史、配置 v4 迁移、诊断工具。                                                                                                                                                                       |
+| `mcps/files`           | `@iss-ai/mcp-center-mcp-files`           | 文件工具集（13 个工具）：`fs_list`、`fs_tree`、`fs_stat`、`fs_find`、`fs_search`、`fs_read`、`fs_write`、`fs_append`、`fs_edit`、`fs_mkdir`、`fs_move`、`fs_copy`、`fs_delete`。                                                                                             |
+| `mcps/git`             | `@iss-ai/mcp-center-mcp-git`             | Git 工具集（18 个工具）：`git_status`、`git_diff`、`git_log`、`git_show`、`git_blame`、`git_remote`、`git_branch`、`git_branch_delete`、`git_add`、`git_restore`、`git_reset`、`git_checkout`、`git_merge`、`git_stash`、`git_commit`、`git_fetch`、`git_pull`、`git_push`。 |
+| `mcps/shell`           | `@iss-ai/mcp-center-mcp-shell`           | 命令工具集（6 个工具）：`sh_which`、`sh_run`、`sh_job_list`、`sh_job_output`、`sh_job_wait`、`sh_job_kill`。                                                                                                                                                                 |
+| `plugins/policy-guard` | `@iss-ai/mcp-center-plugin-policy-guard` | 权限插件：目录边界、命令正则、按 MCP / 工具规则及可解释试算。                                                                                                                                                                                                                |
 
 ## 常用命令
 

@@ -1,5 +1,5 @@
 import type { ServerEntry, ServerToolFilter } from './registry.js'
-import { matchesToolPattern } from './tool-name.js'
+import { matchesToolPattern, qualifyTool } from './tool-name.js'
 
 /**
  * 出口：一份「哪些源的哪些工具」的视图。
@@ -188,12 +188,14 @@ export function effectiveNaming(endpoint: Endpoint, sourceCount: number): 'flat'
   return endpoint.naming
 }
 
-/** 出口级的工具过滤（源级过滤已在上游注册项里做过）。 */
-export function endpointAllowsTool(endpoint: Endpoint, tool: string): boolean {
+/** 出口级的工具过滤（源级过滤已在上游注册项里做过），同时支持裸名与 `serverId__tool`。 */
+export function endpointAllowsTool(endpoint: Endpoint, tool: string, serverId?: string): boolean {
   const filter = endpoint.tools
   if (!filter) return true
-  if (filter.deny?.some((pattern) => matchesToolPattern(pattern, tool))) return false
-  if (filter.allow?.length) return filter.allow.some((pattern) => matchesToolPattern(pattern, tool))
+  const candidates = serverId ? [tool, qualifyTool(serverId, tool)] : [tool]
+  const matches = (pattern: string) => candidates.some((name) => matchesToolPattern(pattern, name))
+  if (filter.deny?.some(matches)) return false
+  if (filter.allow?.length) return filter.allow.some(matches)
   return true
 }
 
@@ -233,6 +235,8 @@ export interface EndpointSummary {
   transports: EndpointTransport[]
   /** 分组专属中继凭证；未开启独立凭证时为空。 */
   channel?: string
+  /** 出口级工具过滤规则，供控制台回显与编辑。 */
+  tools?: ServerToolFilter
   toolCount: number
   /** 相对地址，例如 `/mcp/coding`；stdio 出口没有路径。 */
   path: string

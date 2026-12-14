@@ -107,7 +107,7 @@ export class Gateway {
     if (view && !view.sources.includes(entry.id)) {
       return fail(`工具 ${parsed.tool} 不属于出口 ${view.endpoint.id}`)
     }
-    if (view && !endpointAllowsTool(view.endpoint, parsed.tool)) {
+    if (view && !endpointAllowsTool(view.endpoint, parsed.tool, entry.id)) {
       return fail(`工具 ${parsed.tool} 被子出口 ${view.endpoint.id} 的过滤规则排除`)
     }
 

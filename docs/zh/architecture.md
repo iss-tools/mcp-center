@@ -23,9 +23,9 @@ packages/               核心库（不直接对用户启动）
 └── core/               核心引擎：注册表、发现、网关、出口视图、策略管线、审批、审计与配置迁移
 
 mcps/                   内置工具集（以 builtin MCP 身份装配进主进程）
-├── files/              fs_list / fs_read / fs_write / fs_edit / fs_delete
-├── git/                git_status / git_diff / git_log / git_branch / git_commit
-└── shell/              sh_run / sh_job_list / sh_job_output
+├── files/              fs_list / fs_tree / fs_stat / fs_find / fs_search / fs_read / fs_write / fs_append / fs_edit / fs_mkdir / fs_move / fs_copy / fs_delete
+├── git/                git_status / git_diff / git_log / git_show / git_blame / git_remote / git_branch / git_branch_delete / git_add / git_restore / git_reset / git_checkout / git_merge / git_stash / git_commit / git_fetch / git_pull / git_push
+└── shell/              sh_which / sh_run / sh_job_list / sh_job_output / sh_job_wait / sh_job_kill
 
 plugins/                运行在中心进程内的策略插件
 └── policy-guard/       目录边界、命令正则、MCP/工具规则与可解释试算

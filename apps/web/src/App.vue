@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } fr
 import {
   Blocks,
   BookOpen,
+  Code2,
   Copy,
   LayoutDashboard,
   RefreshCw,
@@ -29,12 +30,14 @@ const ApprovalsView = defineAsyncComponent(() => import('@/views/ApprovalsView.v
 const GroupsView = defineAsyncComponent(() => import('@/views/GroupsView.vue'))
 const LogsView = defineAsyncComponent(() => import('@/views/LogsView.vue'))
 const McpView = defineAsyncComponent(() => import('@/views/McpView.vue'))
+const OpenApiView = defineAsyncComponent(() => import('@/views/OpenApiView.vue'))
 const PluginView = defineAsyncComponent(() => import('@/views/PluginView.vue'))
 const SettingsView = defineAsyncComponent(() => import('@/views/SettingsView.vue'))
 const SystemSettingsView = defineAsyncComponent(() => import('@/views/SystemSettingsView.vue'))
 const ToolsView = defineAsyncComponent(() => import('@/views/ToolsView.vue'))
 
-type TabKey = 'overview' | 'mcps' | 'groups' | 'tools' | 'plugins' | 'approvals' | 'logs' | 'settings' | 'system'
+type TabKey =
+  'overview' | 'mcps' | 'groups' | 'tools' | 'api' | 'plugins' | 'approvals' | 'logs' | 'settings' | 'system'
 
 const center = useCenter()
 const i18n = useI18n()
@@ -46,7 +49,18 @@ function openDesktopApprovals(): void {
   void getDesktopBridge()?.openApprovals?.()
 }
 
-const TAB_KEYS: TabKey[] = ['overview', 'mcps', 'groups', 'tools', 'plugins', 'approvals', 'logs', 'settings', 'system']
+const TAB_KEYS: TabKey[] = [
+  'overview',
+  'mcps',
+  'groups',
+  'tools',
+  'api',
+  'plugins',
+  'approvals',
+  'logs',
+  'settings',
+  'system'
+]
 
 /** 当前页放进 hash：刷新和分享链接都能停在同一页。 */
 function tabFromHash(): TabKey {
@@ -69,6 +83,7 @@ const nav = computed<{ key: TabKey; label: string; icon: typeof LayoutDashboard 
   { key: 'mcps', label: t('nav.mcps'), icon: Server },
   { key: 'groups', label: t('nav.groups'), icon: Waypoints },
   { key: 'tools', label: t('nav.tools'), icon: Wrench },
+  { key: 'api', label: t('nav.api'), icon: Code2 },
   { key: 'plugins', label: t('nav.plugins'), icon: Blocks },
   { key: 'approvals', label: t('nav.approvals'), icon: ShieldCheck },
   { key: 'logs', label: t('nav.logs'), icon: ScrollText },
@@ -82,6 +97,7 @@ const meta = computed(() => {
     mcps: { title: t('meta.mcps.title'), desc: t('meta.mcps.desc') },
     groups: { title: t('meta.groups.title'), desc: t('meta.groups.desc') },
     tools: { title: t('meta.tools.title'), desc: t('meta.tools.desc') },
+    api: { title: t('meta.api.title'), desc: t('meta.api.desc') },
     plugins: { title: t('meta.plugins.title'), desc: t('meta.plugins.desc') },
     approvals: { title: t('meta.approvals.title'), desc: t('meta.approvals.desc') },
     logs: { title: t('meta.logs.title'), desc: t('meta.logs.desc') },
@@ -320,6 +336,7 @@ onUnmounted(() => {
           <McpView v-else-if="active === 'mcps'" />
           <GroupsView v-else-if="active === 'groups'" />
           <ToolsView v-else-if="active === 'tools'" />
+          <OpenApiView v-else-if="active === 'api'" />
           <PluginView v-else-if="active === 'plugins'" />
           <ApprovalsView v-else-if="active === 'approvals'" />
           <LogsView v-else-if="active === 'logs'" />

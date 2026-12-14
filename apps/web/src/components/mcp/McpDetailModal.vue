@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { isHighRiskTool, matchesToolPattern } from '@iss-ai/mcp-center-shared'
 import { Copy, Pencil, Trash2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Modal } from '@/components/ui/modal'
+import Switch from '@/components/ui/switch/Switch.vue'
 import { useCenter } from '@/composables/useCenter'
 import { useI18n } from '@/composables/useI18n'
 import { addressesFor, relayBase, relayHint } from '@/lib/addresses'
@@ -38,6 +40,7 @@ const relayPublic = computed(() => Boolean(relayBase(status.value)?.public))
 const relayHintText = computed(() => relayHint(status.value))
 
 const detailTab = ref<'set' | 'tools' | 'resources' | 'prompts'>('set')
+const savingTools = ref(false)
 
 watch(
   () => props.open,
@@ -53,6 +56,49 @@ const detailTools = computed<ServerToolDetail[]>(() => {
 })
 const detailResources = computed<ServerResource[]>(() => props.detail?.capabilities?.resources ?? [])
 const detailPrompts = computed<ServerPrompt[]>(() => props.detail?.capabilities?.prompts ?? [])
+
+function isToolEnabled(toolName: string): boolean {
+  const filter = props.detail?.tools
+  if (!filter) return true
+  if (filter.deny?.some((pattern) => matchesToolPattern(pattern, toolName))) return false
+  if (filter.allow?.length && !filter.allow.some((pattern) => matchesToolPattern(pattern, toolName))) return false
+  return true
+}
+
+const enabledToolsCount = computed(() => detailTools.value.filter((tool) => isToolEnabled(tool.name)).length)
+
+async function applyToolDeny(denyList: string[]): Promise<void> {
+  if (!props.detail) return
+  savingTools.value = true
+  try {
+    const tools = denyList.length > 0 ? { allow: [], deny: denyList } : null
+    await center.updateServer(props.detail.id, { tools } as Partial<ServerEntry>)
+  } catch (cause) {
+    center.showToast(cause instanceof Error ? cause.message : String(cause))
+  } finally {
+    savingTools.value = false
+  }
+}
+
+async function toggleTool(toolName: string, nextValue: boolean): Promise<void> {
+  const nextDeny = detailTools.value
+    .filter((tool) => (tool.name === toolName ? !nextValue : !isToolEnabled(tool.name)))
+    .map((tool) => tool.name)
+  await applyToolDeny(nextDeny)
+}
+
+async function enableAllTools(): Promise<void> {
+  await applyToolDeny([])
+}
+
+async function enableReadOnlyTools(): Promise<void> {
+  const nextDeny = detailTools.value.filter((tool) => isHighRiskTool({ tool: tool.name })).map((tool) => tool.name)
+  await applyToolDeny(nextDeny)
+}
+
+async function disableAllTools(): Promise<void> {
+  await applyToolDeny(detailTools.value.map((tool) => tool.name))
+}
 
 const tabs = computed(() => [
   { key: 'set' as const, label: t('mcps.detail.tab.set'), count: detailTools.value.length },
@@ -213,15 +259,65 @@ async function copy(value: string, label: string): Promise<void> {
           </button>
         </div>
 
+        <div
+          v-if="(detailTab === 'set' || detailTab === 'tools') && detailTools.length"
+          class="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-secondary/20 px-3 py-2"
+        >
+          <div class="min-w-0">
+            <span class="text-xs font-medium">
+              {{ t('mcps.detail.toolsEnabled', { enabled: enabledToolsCount, total: detailTools.length }) }}
+            </span>
+            <span class="ml-2 text-[11px] text-muted-foreground">{{ t('mcps.detail.toolToggleHint') }}</span>
+          </div>
+          <div class="flex shrink-0 items-center gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              class="h-6 px-2 text-[11px]"
+              :disabled="savingTools"
+              @click="enableAllTools"
+            >
+              {{ t('mcps.detail.enableAll') }}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              class="h-6 px-2 text-[11px]"
+              :disabled="savingTools"
+              @click="enableReadOnlyTools"
+            >
+              {{ t('mcps.detail.readOnlyOnly') }}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              class="h-6 px-2 text-[11px]"
+              :disabled="savingTools"
+              @click="disableAllTools"
+            >
+              {{ t('mcps.detail.disableAll') }}
+            </Button>
+          </div>
+        </div>
+
         <div v-if="detailTab === 'set'" class="mt-2">
-          <div v-if="detailTools.length" class="flex flex-wrap gap-1">
-            <span
+          <div v-if="detailTools.length" class="flex flex-wrap gap-1.5">
+            <button
               v-for="tool in detailTools"
               :key="tool.name"
-              class="mono rounded border px-1.5 py-0.5 text-[10px] text-muted-foreground"
+              type="button"
+              class="mono rounded border px-2 py-0.5 text-[10px] transition-colors"
+              :class="
+                isToolEnabled(tool.name)
+                  ? 'border-primary/30 bg-primary/5 text-foreground hover:bg-primary/10'
+                  : 'border-dashed text-muted-foreground line-through opacity-55 hover:opacity-80'
+              "
+              :disabled="savingTools"
               :title="tool.description"
-              >{{ tool.name }}</span
+              @click="toggleTool(tool.name, !isToolEnabled(tool.name))"
             >
+              {{ tool.name }}
+            </button>
           </div>
           <p v-else class="rounded-lg border bg-secondary/30 px-3 py-6 text-center text-[11px] text-muted-foreground">
             {{ t('mcps.detail.noTools') }}
@@ -230,13 +326,25 @@ async function copy(value: string, label: string): Promise<void> {
 
         <div v-else-if="detailTab === 'tools'" class="mt-2 max-h-[420px] divide-y overflow-y-auto rounded-lg border">
           <details v-for="tool in detailTools" :key="tool.name" class="group px-3 py-2">
-            <summary class="flex cursor-pointer list-none items-start gap-2">
-              <span class="mono shrink-0 text-xs font-medium">{{ tool.name }}</span>
+            <summary class="flex cursor-pointer list-none items-center gap-2">
+              <span
+                class="mono shrink-0 text-xs font-medium"
+                :class="isToolEnabled(tool.name) ? '' : 'text-muted-foreground line-through'"
+              >
+                {{ tool.name }}
+              </span>
               <span class="line-clamp-2 flex-1 text-[11px] text-muted-foreground">
                 {{ tool.description || t('mcps.detail.noDesc') }}
               </span>
               <span v-if="requiredOf(tool).length" class="shrink-0 text-[10px] text-muted-foreground">
                 {{ t('mcps.detail.requiredCount', { count: requiredOf(tool).length }) }}
+              </span>
+              <span class="shrink-0" @click.stop>
+                <Switch
+                  :model-value="isToolEnabled(tool.name)"
+                  :disabled="savingTools"
+                  @update:model-value="(val: boolean) => toggleTool(tool.name, val)"
+                />
               </span>
             </summary>
             <div v-if="schemaOf(tool)" class="mt-2">

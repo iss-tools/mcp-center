@@ -1,3 +1,4 @@
+import type { ApiKeyRecord } from './api-key.js'
 import type { Endpoint } from './endpoint.js'
 import type { ServerEntry } from './registry.js'
 
@@ -110,6 +111,8 @@ export interface AppConfig {
   endpoints: Endpoint[]
   /** Public entrance in front of the relay (tunnel, frp, reverse proxy...). */
   ingress: IngressConfig
+  /** 对外集成 `/api/v1/*` 的 API Key 列表（仅存哈希，不存明文）。 */
+  apiKeys: ApiKeyRecord[]
   /** 已注册插件的配置，按插件名存放；核心不解释具体字段。 */
   plugins: Record<string, unknown>
   createdAt: string

@@ -8,16 +8,24 @@ import { shellToolMap, type ShellContext } from '@iss-ai/mcp-center-mcp-shell'
 
 const FS_ACTION_LABELS: Record<string, string> = {
   fs_list: '操作',
+  fs_tree: '浏览',
+  fs_stat: '查看',
+  fs_find: '查找',
+  fs_search: '搜索',
   fs_read: '读取',
   fs_write: '写入',
+  fs_append: '追加',
   fs_edit: '编辑',
+  fs_mkdir: '创建目录',
+  fs_move: '移动',
+  fs_copy: '复制',
   fs_delete: '删除'
 }
 
 export const filesMcp: McpPackage = adaptToolMap<FsContext>(fsToolMap, {
   id: 'files',
   name: '文件工具集',
-  description: '读、写、编辑、删除与列目录，写操作受策略插件约束',
+  description: '目录浏览、查找、文本搜索、读写编辑、移动复制与删除，写操作受策略插件约束',
   guardFields: ['operation', 'path'],
   createContext: (deps) => ({
     workspace: deps.workspace(),
@@ -25,6 +33,27 @@ export const filesMcp: McpPackage = adaptToolMap<FsContext>(fsToolMap, {
   }),
   async beforeExecute(toolName, schema, args, deps) {
     const workspace = deps.workspace()
+
+    if (toolName === 'fs_move' || toolName === 'fs_copy') {
+      const fromOp = toolName === 'fs_move' ? 'delete' : 'read'
+      const fromAuth = await authorizePath(deps, {
+        rawPath: String(args.from ?? ''),
+        operation: fromOp,
+        tool: toolName,
+        actionLabel: toolName === 'fs_move' ? '移动源路径' : '复制源路径'
+      })
+      if (!fromAuth.ok) return { reject: fromAuth.result }
+
+      const toAuth = await authorizePath(deps, {
+        rawPath: String(args.to ?? ''),
+        operation: 'write',
+        tool: toolName,
+        actionLabel: toolName === 'fs_move' ? '移动目标路径' : '复制目标路径'
+      })
+      if (!toAuth.ok) return { reject: toAuth.result }
+      return { args: { ...args, from: fromAuth.target, to: toAuth.target } }
+    }
+
     const rawPath = String(args.path ?? '.')
 
     if (toolName === 'fs_delete') {
@@ -81,6 +110,11 @@ export const filesMcp: McpPackage = adaptToolMap<FsContext>(fsToolMap, {
   }
 })
 
+function quotePaths(paths: unknown): string[] {
+  if (!Array.isArray(paths)) return []
+  return paths.filter((p): p is string => typeof p === 'string' && p.trim().length > 0).map((p) => shellQuote(p.trim()))
+}
+
 function buildGitAuthCommand(toolName: string, args: Record<string, unknown>): string {
   switch (toolName) {
     case 'git_status':
@@ -96,11 +130,103 @@ function buildGitAuthCommand(toolName: string, args: Record<string, unknown>): s
       if (args.oneline !== false) parts.push('--oneline', '--decorate')
       return parts.join(' ')
     }
+    case 'git_show': {
+      const parts = ['git', 'show']
+      if (args.statOnly) parts.push('--stat')
+      parts.push(shellQuote(typeof args.ref === 'string' && args.ref.trim() ? args.ref.trim() : 'HEAD'))
+      if (typeof args.file === 'string' && args.file) parts.push('--', shellQuote(args.file))
+      return parts.join(' ')
+    }
+    case 'git_blame': {
+      const parts = ['git', 'blame']
+      if (typeof args.startLine === 'number') {
+        const start = Math.max(1, Math.floor(args.startLine))
+        const end = typeof args.endLine === 'number' ? Math.max(start, Math.floor(args.endLine)) : start
+        parts.push('-L', `${start},${end}`)
+      }
+      if (typeof args.file === 'string' && args.file.trim()) parts.push('--', shellQuote(args.file.trim()))
+      return parts.join(' ')
+    }
+    case 'git_remote':
+      return 'git remote -v'
     case 'git_branch':
       return 'git branch --all --verbose'
+    case 'git_branch_delete': {
+      const parts = ['git', 'branch', args.force ? '-D' : '-d']
+      if (typeof args.branch === 'string' && args.branch.trim()) parts.push(shellQuote(args.branch.trim()))
+      return parts.join(' ')
+    }
+    case 'git_add': {
+      if (args.all) return 'git add -A'
+      const quoted = quotePaths(args.paths)
+      return quoted.length > 0 ? `git add -- ${quoted.join(' ')}` : 'git add'
+    }
+    case 'git_restore': {
+      const parts = ['git', 'restore']
+      if (args.staged) parts.push('--staged')
+      if (typeof args.source === 'string' && args.source.trim()) {
+        parts.push(`--source=${shellQuote(args.source.trim())}`)
+      }
+      const quoted = quotePaths(args.paths)
+      if (quoted.length > 0) parts.push('--', ...quoted)
+      return parts.join(' ')
+    }
+    case 'git_reset': {
+      const mode = typeof args.mode === 'string' ? args.mode : 'mixed'
+      const ref = typeof args.ref === 'string' && args.ref.trim() ? args.ref.trim() : 'HEAD'
+      return `git reset --${mode} ${shellQuote(ref)}`
+    }
+    case 'git_checkout': {
+      const parts = ['git', 'checkout']
+      if (args.create) parts.push('-b')
+      if (typeof args.branch === 'string' && args.branch.trim()) parts.push(shellQuote(args.branch.trim()))
+      if (typeof args.startPoint === 'string' && args.startPoint.trim()) parts.push(shellQuote(args.startPoint.trim()))
+      return parts.join(' ')
+    }
+    case 'git_merge': {
+      if (args.abort) return 'git merge --abort'
+      const parts = ['git', 'merge']
+      if (args.noFf) parts.push('--no-ff')
+      if (args.squash) parts.push('--squash')
+      if (typeof args.branch === 'string' && args.branch.trim()) parts.push(shellQuote(args.branch.trim()))
+      return parts.join(' ')
+    }
+    case 'git_stash': {
+      const action = typeof args.action === 'string' ? args.action : 'list'
+      const parts = ['git', 'stash', action]
+      if (action === 'push' && args.includeUntracked) parts.push('-u')
+      if (action !== 'list' && action !== 'push' && typeof args.ref === 'string' && args.ref.trim()) {
+        parts.push(shellQuote(args.ref.trim()))
+      }
+      return parts.join(' ')
+    }
     case 'git_commit':
       // 不把自由文本提交信息拼进 command，避免提交说明中出现 sudo / 管道符等词被误拒。
       return args.all ? 'git commit -a' : 'git commit'
+    case 'git_fetch': {
+      const parts = ['git', 'fetch']
+      if (args.all) parts.push('--all')
+      if (args.prune) parts.push('--prune')
+      if (!args.all && typeof args.remote === 'string' && args.remote.trim()) parts.push(shellQuote(args.remote.trim()))
+      if (!args.all && typeof args.branch === 'string' && args.branch.trim()) parts.push(shellQuote(args.branch.trim()))
+      return parts.join(' ')
+    }
+    case 'git_pull': {
+      const parts = ['git', 'pull']
+      if (args.rebase) parts.push('--rebase')
+      if (typeof args.remote === 'string' && args.remote.trim()) parts.push(shellQuote(args.remote.trim()))
+      if (typeof args.branch === 'string' && args.branch.trim()) parts.push(shellQuote(args.branch.trim()))
+      return parts.join(' ')
+    }
+    case 'git_push': {
+      const parts = ['git', 'push']
+      if (args.setUpstream) parts.push('-u')
+      if (args.force) parts.push('--force')
+      if (args.tags) parts.push('--tags')
+      if (typeof args.remote === 'string' && args.remote.trim()) parts.push(shellQuote(args.remote.trim()))
+      if (typeof args.branch === 'string' && args.branch.trim()) parts.push(shellQuote(args.branch.trim()))
+      return parts.join(' ')
+    }
     default:
       return `git ${toolName}`
   }
@@ -109,7 +235,7 @@ function buildGitAuthCommand(toolName: string, args: Record<string, unknown>): s
 export const gitMcp: McpPackage = adaptToolMap<GitContext>(gitToolMap, {
   id: 'git',
   name: 'Git 工具集',
-  description: '状态、差异、日志、分支与提交，命令同样经过策略判定',
+  description: '状态、差异、提交详情、暂存恢复、分支储藏与推送拉取，命令同样经过策略判定',
   guardFields: ['operation', 'command', 'path'],
   createContext: (deps) => ({
     workspace: deps.workspace(),
@@ -118,8 +244,9 @@ export const gitMcp: McpPackage = adaptToolMap<GitContext>(gitToolMap, {
   }),
   async beforeExecute(toolName, schema, args, deps) {
     const repo = realPathFor(String(args.repo ?? '.'), deps.workspace())
+    const operation = toolName === 'git_stash' && args.action === 'list' ? 'read' : schema.operation
     await deps.authorize({
-      operation: schema.operation,
+      operation,
       cwd: repo,
       command: buildGitAuthCommand(toolName, args),
       targetPath: repo,
@@ -133,7 +260,7 @@ export const gitMcp: McpPackage = adaptToolMap<GitContext>(gitToolMap, {
 export const shellMcp: McpPackage = adaptToolMap<ShellContext>(shellToolMap, {
   id: 'shell',
   name: '命令工具集',
-  description: '前台执行与后台任务，超时与输出裁剪由中心统一控制',
+  description: '前台执行与后台任务管理，超时与输出裁剪由中心统一控制',
   guardFields: ['operation', 'command', 'path'],
   createContext: (deps) => ({
     workspace: deps.workspace(),
@@ -158,7 +285,7 @@ export const shellMcp: McpPackage = adaptToolMap<ShellContext>(shellToolMap, {
       return { args: { ...args, cwd, command } }
     }
 
-    if (toolName === 'sh_job_output' && args.kill) {
+    if (toolName === 'sh_job_kill') {
       const job = deps.jobs.get(String(args.jobId ?? ''))
       if (job && job.status === 'running' && job.pid) {
         await deps.authorize({
@@ -166,7 +293,7 @@ export const shellMcp: McpPackage = adaptToolMap<ShellContext>(shellToolMap, {
           cwd: job.cwd,
           command: `kill ${job.id}`,
           targetPath: job.cwd,
-          tool: 'sh_job_output',
+          tool: 'sh_job_kill',
           serverId: deps.serverId
         })
       }

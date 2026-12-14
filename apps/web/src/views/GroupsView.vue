@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { endpointAllowsTool, isHighRiskTool, qualifyTool, type Endpoint } from '@iss-ai/mcp-center-shared'
 import { Copy, KeyRound, Layers, Plus, RefreshCw, Trash2, Waypoints } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -76,6 +77,7 @@ interface Draft {
   dedicatedChannel: boolean
   hasExistingChannel: boolean
   enabled: boolean
+  deniedTools: string[]
 }
 
 const emptyDraft = (): Draft => ({
@@ -87,7 +89,8 @@ const emptyDraft = (): Draft => ({
   naming: 'auto',
   dedicatedChannel: false,
   hasExistingChannel: false,
-  enabled: true
+  enabled: true,
+  deniedTools: []
 })
 
 const namingOptions = computed<SelectOption<EndpointNaming>[]>(() => [
@@ -102,6 +105,34 @@ const formNotice = ref('')
 const saving = ref(false)
 const busy = ref('')
 
+const candidateToolGroups = computed(() => {
+  const selectedServers = draft.allSources
+    ? servers.value
+    : servers.value.filter((entry) => draft.mcps.includes(entry.id))
+  return selectedServers
+    .map((entry) => {
+      const names = entry.toolNames ?? []
+      const descMap = new Map((entry.capabilities?.tools ?? []).map((item) => [item.name, item.description]))
+      return {
+        serverId: entry.id,
+        serverName: localizedServerName(entry),
+        tools: names.map((tool) => ({
+          serverId: entry.id,
+          tool,
+          qualified: qualifyTool(entry.id, tool),
+          description: descMap.get(tool) ?? ''
+        }))
+      }
+    })
+    .filter((group) => group.tools.length > 0)
+})
+
+const candidateTools = computed(() => candidateToolGroups.value.flatMap((group) => group.tools))
+const deniedSet = computed(() => new Set(draft.deniedTools))
+const selectedToolsCount = computed(
+  () => candidateTools.value.filter((item) => !deniedSet.value.has(item.qualified)).length
+)
+
 function openCreate(): void {
   Object.assign(draft, emptyDraft())
   editingId.value = ''
@@ -110,6 +141,18 @@ function openCreate(): void {
 }
 
 function openEdit(group: EndpointSummary): void {
+  const fakeEndpoint = { tools: group.tools } as Endpoint
+  const selectedServers = group.allSources
+    ? servers.value
+    : servers.value.filter((entry) => group.sources.includes(entry.id))
+  const denied: string[] = []
+  for (const entry of selectedServers) {
+    for (const tool of entry.toolNames ?? []) {
+      if (!endpointAllowsTool(fakeEndpoint, tool, entry.id)) {
+        denied.push(qualifyTool(entry.id, tool))
+      }
+    }
+  }
   Object.assign(draft, {
     id: group.id,
     name: group.name,
@@ -119,7 +162,8 @@ function openEdit(group: EndpointSummary): void {
     naming: group.naming === 'qualified' ? 'qualified' : 'auto',
     dedicatedChannel: Boolean(group.channel),
     hasExistingChannel: Boolean(group.channel),
-    enabled: group.enabled
+    enabled: group.enabled,
+    deniedTools: denied
   })
   editingId.value = group.id
   formNotice.value = ''
@@ -130,6 +174,26 @@ function toggleMcp(id: string): void {
   const index = draft.mcps.indexOf(id)
   if (index >= 0) draft.mcps.splice(index, 1)
   else draft.mcps.push(id)
+}
+
+function toggleGroupTool(qualified: string): void {
+  const index = draft.deniedTools.indexOf(qualified)
+  if (index >= 0) draft.deniedTools.splice(index, 1)
+  else draft.deniedTools.push(qualified)
+}
+
+function enableAllGroupTools(): void {
+  draft.deniedTools = []
+}
+
+function enableReadOnlyGroupTools(): void {
+  draft.deniedTools = candidateTools.value
+    .filter((item) => isHighRiskTool({ tool: item.tool }))
+    .map((item) => item.qualified)
+}
+
+function disableAllGroupTools(): void {
+  draft.deniedTools = candidateTools.value.map((item) => item.qualified)
 }
 
 async function submit(): Promise<void> {
@@ -148,12 +212,16 @@ async function submit(): Promise<void> {
     return
   }
 
+  const activeSet = new Set(candidateTools.value.map((item) => item.qualified))
+  const deny = draft.deniedTools.filter((qualified) => activeSet.has(qualified))
+
   const payload: Record<string, unknown> = {
     name: draft.name.trim() || id,
     description: draft.description.trim() || undefined,
     sources: draft.allSources ? '*' : draft.mcps,
     naming: draft.naming,
-    enabled: draft.enabled
+    enabled: draft.enabled,
+    tools: deny.length > 0 ? { allow: [], deny } : null
   }
   if (draft.dedicatedChannel && !draft.hasExistingChannel) {
     payload.channel = 'auto'
@@ -451,7 +519,7 @@ async function remove(group: EndpointSummary): Promise<void> {
         >
           {{ t('groups.form.allSourcesInfo', { count: servers.length }) }}
         </div>
-        <div v-else class="mt-2 max-h-64 divide-y overflow-y-auto rounded-lg border">
+        <div v-else class="mt-2 max-h-56 divide-y overflow-y-auto rounded-lg border">
           <button
             v-for="entry in servers"
             :key="entry.id"
@@ -480,6 +548,59 @@ async function remove(group: EndpointSummary): Promise<void> {
           <p v-if="servers.length === 0" class="px-3 py-6 text-center text-[11px] text-muted-foreground">
             {{ t('groups.form.noMcps') }}
           </p>
+        </div>
+      </div>
+
+      <div class="mt-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-medium text-muted-foreground">{{ t('groups.form.toolFilter') }}</span>
+            <span v-if="candidateTools.length" class="text-[11px] text-muted-foreground">
+              {{ t('groups.form.toolFilterCount', { enabled: selectedToolsCount, total: candidateTools.length }) }}
+            </span>
+          </div>
+          <div v-if="candidateTools.length" class="flex items-center gap-1">
+            <Button variant="ghost" size="sm" class="h-6 px-2 text-[11px]" @click="enableAllGroupTools">
+              {{ t('mcps.detail.enableAll') }}
+            </Button>
+            <Button variant="ghost" size="sm" class="h-6 px-2 text-[11px]" @click="enableReadOnlyGroupTools">
+              {{ t('mcps.detail.readOnlyOnly') }}
+            </Button>
+            <Button variant="ghost" size="sm" class="h-6 px-2 text-[11px]" @click="disableAllGroupTools">
+              {{ t('mcps.detail.disableAll') }}
+            </Button>
+          </div>
+        </div>
+
+        <div
+          v-if="candidateToolGroups.length === 0"
+          class="mt-2 rounded-lg border bg-secondary/30 px-3 py-3 text-[11px] text-muted-foreground"
+        >
+          {{ t('groups.form.toolFilterEmpty') }}
+        </div>
+        <div v-else class="mt-2 max-h-56 space-y-2.5 overflow-y-auto rounded-lg border p-3">
+          <div v-for="group in candidateToolGroups" :key="group.serverId">
+            <p class="mb-1.5 text-[11px] font-medium text-muted-foreground">
+              {{ group.serverName }} <span class="mono text-[10px]">({{ group.serverId }})</span>
+            </p>
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                v-for="item in group.tools"
+                :key="item.qualified"
+                type="button"
+                class="mono rounded border px-2 py-0.5 text-[10px] transition-colors"
+                :class="
+                  !deniedSet.has(item.qualified)
+                    ? 'border-primary/30 bg-primary/5 text-foreground hover:bg-primary/10'
+                    : 'border-dashed text-muted-foreground line-through opacity-55 hover:opacity-80'
+                "
+                :title="item.description"
+                @click="toggleGroupTool(item.qualified)"
+              >
+                {{ item.tool }}
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 

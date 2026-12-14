@@ -144,7 +144,7 @@ export function launchBackgroundJob(command: string, cwd: string, ctx: ShellCont
   if (ctx.jobs.size >= MAX_JOBS) {
     const finished = [...ctx.jobs.values()].find((item) => item.status !== 'running')
     if (!finished) {
-      throw new Error(`后台任务已达上限（${MAX_JOBS} 个且都在运行），请先用 sh_job_output 终止不再需要的任务`)
+      throw new Error(`后台任务已达上限（${MAX_JOBS} 个且都在运行），请先用 sh_job_kill 终止不再需要的任务`)
     }
     ctx.jobs.delete(finished.id)
   }

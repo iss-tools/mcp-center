@@ -1,6 +1,7 @@
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import UnoCSS from 'unocss/vite'
 
 // 开发态与 preview 都必须把接口转给执行端，否则静态产物拿不到 /api、/ws 与 /mcp。
 // 端口与执行端保持一致：MCP_CENTER_UI_PORT 改了端口，这里自动跟上。
@@ -17,7 +18,7 @@ const proxy = {
 }
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), UnoCSS()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url))

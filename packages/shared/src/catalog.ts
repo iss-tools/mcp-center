@@ -58,7 +58,7 @@ export interface UpstreamPrompt {
  * 这是启发式，不是策略：它只用来在公网入口打开时把风险摆到用户面前。
  */
 const HIGH_RISK_TOOL_PATTERN =
-  /(?:^|_)(?:sh_run|sh_job_output|exec|execute|shell|spawn|write|edit|delete|remove|unlink|commit|upload|patch|kill|chmod|chown|sudo|truncate)(?:_|$)/i
+  /(?:^|_)(?:sh_run|exec|execute|shell|spawn|write|append|edit|delete|remove|unlink|move|copy|mkdir|git_add|restore|reset|checkout|merge|stash|commit|fetch|pull|push|upload|patch|kill|chmod|chown|sudo|truncate)(?:_|$)/i
 
 export function isHighRiskTool(tool: Pick<CatalogTool, 'tool'>): boolean {
   return HIGH_RISK_TOOL_PATTERN.test(tool.tool)

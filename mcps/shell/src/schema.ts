@@ -1,5 +1,14 @@
 import { z } from 'zod'
-import { shJobList, shJobOutput, shRun } from './actions.js'
+import { shJobKill, shJobList, shJobOutput, shJobWait, shRun, shWhich } from './actions.js'
+
+export const shWhichSchema = {
+  name: 'sh_which',
+  description: '检查指定命令是否存在及可执行文件路径（纯只读，不启动 Shell）',
+  operation: 'read',
+  shape: {
+    command: z.string().min(1).describe('命令名，例如 node、pnpm、git、docker')
+  }
+} as const
 
 export const shRunSchema = {
   name: 'sh_run',
@@ -23,20 +32,48 @@ export const shJobListSchema = {
 
 export const shJobOutputSchema = {
   name: 'sh_job_output',
-  description: '查看后台任务输出，可选终止任务',
+  description: '查看后台任务输出',
   operation: 'read',
   shape: {
-    jobId: z.string().describe('后台任务 ID'),
-    kill: z.boolean().optional().describe('是否终止任务（POSIX 发 SIGTERM，Windows 用 taskkill /T 杀进程树）')
+    jobId: z.string().describe('后台任务 ID')
   }
 } as const
 
-export const shellToolsSchema = [shRunSchema, shJobListSchema, shJobOutputSchema] as const
+export const shJobWaitSchema = {
+  name: 'sh_job_wait',
+  description: '等待后台任务结束或超时后返回状态与输出',
+  operation: 'read',
+  shape: {
+    jobId: z.string().describe('后台任务 ID'),
+    timeoutMs: z.number().int().min(100).max(600000).optional().describe('最长等待毫秒数，默认 30000')
+  }
+} as const
+
+export const shJobKillSchema = {
+  name: 'sh_job_kill',
+  description: '终止正在运行的后台任务（POSIX 发 SIGTERM，Windows 用 taskkill /T 杀进程树）',
+  operation: 'execute',
+  shape: {
+    jobId: z.string().describe('后台任务 ID')
+  }
+} as const
+
+export const shellToolsSchema = [
+  shWhichSchema,
+  shRunSchema,
+  shJobListSchema,
+  shJobOutputSchema,
+  shJobWaitSchema,
+  shJobKillSchema
+] as const
 
 export const shellToolMap = {
+  sh_which: { schema: shWhichSchema, handler: shWhich },
   sh_run: { schema: shRunSchema, handler: shRun },
   sh_job_list: { schema: shJobListSchema, handler: shJobList },
-  sh_job_output: { schema: shJobOutputSchema, handler: shJobOutput }
+  sh_job_output: { schema: shJobOutputSchema, handler: shJobOutput },
+  sh_job_wait: { schema: shJobWaitSchema, handler: shJobWait },
+  sh_job_kill: { schema: shJobKillSchema, handler: shJobKill }
 } as const
 
 export const toolsSchema = shellToolsSchema

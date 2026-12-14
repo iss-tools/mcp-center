@@ -1,3 +1,4 @@
+export * from './api-key.js'
 export * from './audit.js'
 export * from './catalog.js'
 export * from './config.js'

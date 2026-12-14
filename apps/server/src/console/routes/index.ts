@@ -1,4 +1,5 @@
 import { ApiRouter } from '../router.js'
+import { registerApiKeyRoutes } from './api-keys.js'
 import { registerConfigRoutes } from './config.js'
 import { registerEndpointRoutes } from './endpoints.js'
 import { registerIngressRoutes } from './ingress.js'
@@ -16,6 +17,7 @@ export function createApiRouter(): ApiRouter {
   registerToolRoutes(router)
   registerPolicyRoutes(router)
   registerEndpointRoutes(router)
+  registerApiKeyRoutes(router)
   registerConfigRoutes(router)
   registerRelayRoutes(router)
   registerIngressRoutes(router)

@@ -56,3 +56,22 @@ export interface ShellJobOutputResult {
   exitCode?: number | null
   output: string
 }
+
+export interface ShellJobWaitResult extends ShellJobOutputResult {
+  timedOut: boolean
+}
+
+export interface ShellJobKillResult {
+  id: string
+  command: string
+  status: ShellJobRecord['status']
+  exitCode?: number | null
+  killed: boolean
+  message: string
+}
+
+export interface ShellWhichResult {
+  command: string
+  found: boolean
+  path?: string
+}

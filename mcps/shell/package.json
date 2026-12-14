@@ -2,7 +2,7 @@
   "name": "@iss-ai/mcp-center-mcp-shell",
   "version": "0.1.0",
   "private": true,
-  "description": "命令执行工具集：sh_run / sh_job_output / sh_job_list，含后台任务与超时",
+  "description": "命令执行工具集：sh_which / sh_run / sh_job_list / sh_job_output / sh_job_wait / sh_job_kill，含后台任务与超时",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

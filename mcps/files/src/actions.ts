@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { MAX_FILE_BYTES, applyEdit, defaultMoveToTrash, relativeToWorkspace, resolvePath } from './helpers.js'
-import type { FsContext, FsEntry, FsListResult } from './types.js'
+import type { FsContext, FsEntry, FsListResult, FsStatResult } from './types.js'
 
 export async function fsList(args: { path?: string; limit?: number }, ctx: FsContext): Promise<FsListResult> {
   const target = resolvePath(args.path ?? '.', ctx.workspace)
@@ -39,6 +39,43 @@ export async function fsList(args: { path?: string; limit?: number }, ctx: FsCon
     relative: relativeToWorkspace(ctx.workspace, target),
     count: rows.length,
     entries: rows
+  }
+}
+
+export async function fsStat(args: { path: string }, ctx: FsContext): Promise<FsStatResult> {
+  const target = resolvePath(args.path, ctx.workspace)
+  const relative = relativeToWorkspace(ctx.workspace, target)
+  let stat: Awaited<ReturnType<typeof fs.lstat>>
+  try {
+    stat = await fs.lstat(target)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { path: target, relative, exists: false }
+    }
+    throw error
+  }
+
+  const isSymlink = stat.isSymbolicLink()
+  let realPath: string | undefined
+  if (isSymlink) {
+    try {
+      realPath = await fs.realpath(target)
+    } catch {
+      // broken symlink
+    }
+  }
+
+  const type = isSymlink ? 'link' : stat.isDirectory() ? 'dir' : stat.isFile() ? 'file' : 'other'
+  return {
+    path: target,
+    relative,
+    exists: true,
+    type,
+    size: stat.size,
+    modified: stat.mtime.toISOString(),
+    created: stat.birthtime.toISOString(),
+    isSymlink,
+    ...(realPath ? { realPath } : {})
   }
 }
 
@@ -89,6 +126,42 @@ export async function fsWrite(
   return `已写入 ${content.length} 字符到 ${relativeToWorkspace(ctx.workspace, target)}`
 }
 
+export async function fsAppend(
+  args: { path: string; content: string; createDirs?: boolean; newline?: boolean },
+  ctx: FsContext
+): Promise<string> {
+  const target = resolvePath(args.path, ctx.workspace)
+  let existingSize = 0
+  let needsLeadingNewline = false
+  try {
+    const stat = await fs.stat(target)
+    if (stat.isDirectory()) throw new Error(`目标是目录：${target}`)
+    existingSize = stat.size
+    if (args.newline && existingSize > 0) {
+      const fh = await fs.open(target, 'r')
+      try {
+        const last = Buffer.alloc(1)
+        await fh.read(last, 0, 1, existingSize - 1)
+        needsLeadingNewline = last[0] !== 0x0a
+      } finally {
+        await fh.close()
+      }
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+
+  if (args.createDirs !== false) await fs.mkdir(path.dirname(target), { recursive: true })
+
+  const chunk = `${needsLeadingNewline ? '\n' : ''}${String(args.content ?? '')}`
+  const chunkBytes = Buffer.byteLength(chunk, 'utf8')
+  if (existingSize + chunkBytes > MAX_FILE_BYTES) {
+    throw new Error('追加后文件超过 5MB 上限，请改用 sh_run 分段处理')
+  }
+  await fs.appendFile(target, chunk, 'utf8')
+  return `已追加 ${chunk.length} 字符到 ${relativeToWorkspace(ctx.workspace, target)}`
+}
+
 export async function fsEdit(
   args: { path: string; oldText: string; newText: string; replaceAll?: boolean },
   ctx: FsContext
@@ -115,6 +188,84 @@ export async function fsEdit(
 
   await fs.writeFile(target, updated, 'utf8')
   return `已替换 ${args.replaceAll ? count : 1} 处，写入 ${relativeToWorkspace(ctx.workspace, target)}`
+}
+
+export async function fsMkdir(args: { path: string; recursive?: boolean }, ctx: FsContext): Promise<string> {
+  const target = resolvePath(args.path, ctx.workspace)
+  await fs.mkdir(target, { recursive: args.recursive !== false })
+  return `已创建目录 ${relativeToWorkspace(ctx.workspace, target)}`
+}
+
+async function pathExists(target: string): Promise<boolean> {
+  try {
+    await fs.lstat(target)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
+  }
+}
+
+export async function fsMove(args: { from: string; to: string; overwrite?: boolean }, ctx: FsContext): Promise<string> {
+  const from = resolvePath(args.from, ctx.workspace)
+  const to = resolvePath(args.to, ctx.workspace)
+  if (!(await pathExists(from))) throw new Error(`源路径不存在：${from}`)
+  if (from === to) return `源路径与目标路径相同，无需移动：${relativeToWorkspace(ctx.workspace, from)}`
+
+  const destExists = await pathExists(to)
+  if (destExists && !args.overwrite) {
+    throw new Error(`目标路径已存在：${to}（如需覆盖请设置 overwrite=true）`)
+  }
+
+  await fs.mkdir(path.dirname(to), { recursive: true })
+  if (destExists) {
+    await fs.rm(to, { recursive: true, force: true })
+  }
+
+  try {
+    await fs.rename(from, to)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
+    await fs.cp(from, to, { recursive: true, verbatimSymlinks: true })
+    await fs.rm(from, { recursive: true, force: true })
+  }
+  return `已移动 ${relativeToWorkspace(ctx.workspace, from)} → ${relativeToWorkspace(ctx.workspace, to)}`
+}
+
+export async function fsCopy(
+  args: { from: string; to: string; recursive?: boolean; overwrite?: boolean },
+  ctx: FsContext
+): Promise<string> {
+  const from = resolvePath(args.from, ctx.workspace)
+  const to = resolvePath(args.to, ctx.workspace)
+  let stat: Awaited<ReturnType<typeof fs.lstat>>
+  try {
+    stat = await fs.lstat(from)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new Error(`源路径不存在：${from}`, { cause: error })
+    }
+    throw error
+  }
+
+  if (stat.isDirectory() && args.recursive === false) {
+    throw new Error('源路径是目录，复制目录需保持 recursive=true')
+  }
+  if (from === to) throw new Error(`源路径与目标路径相同：${from}`)
+
+  const destExists = await pathExists(to)
+  if (destExists && !args.overwrite) {
+    throw new Error(`目标路径已存在：${to}（如需覆盖请设置 overwrite=true）`)
+  }
+
+  await fs.mkdir(path.dirname(to), { recursive: true })
+  await fs.cp(from, to, {
+    recursive: args.recursive !== false,
+    force: Boolean(args.overwrite),
+    errorOnExist: !args.overwrite,
+    verbatimSymlinks: true
+  })
+  return `已复制 ${relativeToWorkspace(ctx.workspace, from)} → ${relativeToWorkspace(ctx.workspace, to)}`
 }
 
 export async function fsDelete(

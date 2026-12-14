@@ -13,7 +13,11 @@ function readVersion(): string {
   if (typeof __MCP_CENTER_VERSION__ === 'string' && __MCP_CENTER_VERSION__.trim()) {
     return __MCP_CENTER_VERSION__.trim()
   }
+  if (typeof path?.join !== 'function' || typeof fs?.readFileSync !== 'function') {
+    return '0.0.0'
+  }
   let dir = import.meta.dirname
+  if (!dir) return '0.0.0'
   for (let depth = 0; depth < 5; depth += 1) {
     const file = path.join(dir, 'package.json')
     try {
@@ -35,4 +39,4 @@ function readVersion(): string {
   return '0.0.0'
 }
 
-export const VERSION = readVersion()
+export const VERSION = /* @__PURE__ */ readVersion()

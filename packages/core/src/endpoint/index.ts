@@ -37,7 +37,7 @@ export function viewTools(view: ToolView, catalog: CatalogTool[]): CatalogTool[]
   const included = new Set(view.sources)
   const tools = catalog
     .filter((tool) => included.has(tool.serverId))
-    .filter((tool) => endpointAllowsTool(view.endpoint, tool.tool))
+    .filter((tool) => endpointAllowsTool(view.endpoint, tool.tool, tool.serverId))
 
   if (view.naming === 'qualified') return tools
   return tools.map((tool) => ({ ...tool, qualified: tool.tool }))

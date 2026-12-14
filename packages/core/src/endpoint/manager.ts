@@ -57,6 +57,7 @@ export function buildEndpointSummaries(
       naming: view.naming,
       transports: endpoint.transports,
       ...(endpoint.channel ? { channel: endpoint.channel } : {}),
+      ...(endpoint.tools ? { tools: endpoint.tools } : {}),
       toolCount: viewTools(view, catalog).length,
       path: `/mcp/${endpoint.id}`
     }

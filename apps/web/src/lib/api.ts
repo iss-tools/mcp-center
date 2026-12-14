@@ -1,4 +1,5 @@
 import { useI18n } from '@/composables/useI18n'
+import type { ApiKeyPublic, ApiKeyScope } from '@iss-ai/mcp-center-shared'
 import type {
   AppConfig,
   ApprovalRequest,
@@ -135,5 +136,21 @@ export const centerApi = {
       method: 'POST',
       body: JSON.stringify(input)
     }),
-  policyStats: () => request<{ window: number; rules: PolicyStat[] }>('/api/policy/stats')
+  policyStats: () => request<{ window: number; rules: PolicyStat[] }>('/api/policy/stats'),
+  listApiKeys: () => request<{ apiKeys: ApiKeyPublic[] }>('/api/api-keys'),
+  createApiKey: (input: { name: string; scopes: ApiKeyScope[]; endpoints?: string[] }) =>
+    request<{ ok: boolean; key: ApiKeyPublic; token: string }>('/api/api-keys', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+  updateApiKey: (
+    id: string,
+    patch: { name?: string; scopes?: ApiKeyScope[]; endpoints?: string[] | null; enabled?: boolean }
+  ) =>
+    request<{ ok: boolean; key: ApiKeyPublic }>(`/api/api-keys/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(patch)
+    }),
+  removeApiKey: (id: string) =>
+    request<{ ok: boolean; key: ApiKeyPublic }>(`/api/api-keys/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }

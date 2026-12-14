@@ -112,7 +112,7 @@ describe('出口视图', () => {
     expect(effectiveNaming(endpoint({ naming: 'qualified' }), 1)).toBe('qualified')
   })
 
-  it('工具过滤：deny 优先于 allow，未配置时全部放行', () => {
+  it('工具过滤：deny 优先于 allow，支持裸名和 serverId__tool 限定名', () => {
     expect(endpointAllowsTool(endpoint(), 'fs_read')).toBe(true)
     const filtered = endpoint({ tools: { allow: ['fs_*', 'git_*'] } })
     expect(endpointAllowsTool(filtered, 'fs_read')).toBe(true)
@@ -120,6 +120,12 @@ describe('出口视图', () => {
     const denied = endpoint({ tools: { allow: ['fs_*'], deny: ['fs_delete'] } })
     expect(endpointAllowsTool(denied, 'fs_delete')).toBe(false)
     expect(endpointAllowsTool(denied, 'fs_read')).toBe(true)
+
+    const scoped = endpoint({ tools: { deny: ['files__fs_delete', 'shell__*'] } })
+    expect(endpointAllowsTool(scoped, 'fs_delete', 'files')).toBe(false)
+    expect(endpointAllowsTool(scoped, 'fs_delete', 'other')).toBe(true)
+    expect(endpointAllowsTool(scoped, 'fs_read', 'files')).toBe(true)
+    expect(endpointAllowsTool(scoped, 'sh_run', 'shell')).toBe(false)
   })
 
   it('stdio 只能被一个启用的出口声明', () => {

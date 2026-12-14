@@ -8,6 +8,7 @@ import {
   configPath,
   defaultEndpoints,
   legacyConfigPath,
+  normalizeApiKeys,
   normalizeEndpoints,
   normalizePublicOrigin,
   type AppConfig,
@@ -157,6 +158,7 @@ export function defaultConfig(ctx: ConfigContext, workspace = resolveDefaultWork
     servers: defaultServers(now, ctx.builtins),
     endpoints: defaultEndpoints(now),
     ingress: { mode: 'local', publicOrigin: '' },
+    apiKeys: [],
     plugins: ctx.host.defaults({ workspace }),
     createdAt: now,
     updatedAt: now
@@ -238,6 +240,7 @@ export function normalizeConfig(input: unknown, fallback: AppConfig, ctx: Config
     servers,
     endpoints,
     ingress,
+    apiKeys: normalizeApiKeys(raw.apiKeys ?? fallback.apiKeys),
     plugins,
     createdAt: typeof raw.createdAt === 'string' && raw.createdAt.trim() ? raw.createdAt : fallback.createdAt,
     updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt.trim() ? raw.updatedAt : new Date().toISOString()

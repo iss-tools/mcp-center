@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net'
 import { URL } from 'node:url'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { CenterRuntime, RuntimeEvent } from '@iss-ai/mcp-center-core'
+import { dispatchApiV1 } from '../api-v1/index.js'
 import { HttpExits } from '../transports/http-exit.js'
 import type { RelayClient } from '../transports/relay-client.js'
 import { HttpError } from './body.js'
@@ -81,7 +82,7 @@ export async function startControlServer(
     const allowOrigin = isAllowedOrigin(origin, actualPort)
     const cors: Record<string, string> = {
       'access-control-allow-methods': 'GET,POST,PUT,DELETE,OPTIONS',
-      'access-control-allow-headers': 'content-type,x-mcp-center',
+      'access-control-allow-headers': 'content-type,authorization,x-mcp-center',
       'access-control-allow-origin': origin && allowOrigin ? origin : `http://127.0.0.1:${actualPort}`,
       vary: 'origin'
     }
@@ -128,6 +129,11 @@ export async function startControlServer(
           res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))
         }
       }
+      return
+    }
+
+    if (url.pathname === '/api/v1' || url.pathname.startsWith('/api/v1/')) {
+      await dispatchApiV1({ req, res, url, runtime, cors, send })
       return
     }
 

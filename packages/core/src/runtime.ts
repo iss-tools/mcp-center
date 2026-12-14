@@ -5,7 +5,10 @@ import {
   highRiskTools,
   mcpUrlFor,
   parseRelayEndpoint,
+  toPublicApiKey,
   wsUrlFor,
+  type ApiKeyPublic,
+  type ApiKeyRecord,
   type AppConfig,
   type ApprovalRequest,
   type Endpoint,
@@ -21,6 +24,14 @@ import {
   type ShellJob,
   type StatePayload
 } from '@iss-ai/mcp-center-shared'
+import {
+  createApiKeyRecord,
+  removeApiKeyRecord,
+  updateApiKeyRecord,
+  verifyApiKeyToken,
+  type CreateApiKeyInput,
+  type UpdateApiKeyInput
+} from './api-keys/index.js'
 import { ApprovalQueue } from './approvals/index.js'
 import { CommandHistoryStore } from './audit/commands.js'
 import { AuditLogger } from './audit/logger.js'
@@ -203,6 +214,9 @@ export class CenterRuntime {
       }
       if ('endpoints' in patch) {
         throw new Error('分组请通过 /api/endpoints 接口修改，配置接口不接受 endpoints 字段')
+      }
+      if ('apiKeys' in patch) {
+        throw new Error('API Key 请通过 /api/api-keys 接口修改，配置接口不接受 apiKeys 字段')
       }
     }
     const previous = this.config
@@ -388,6 +402,43 @@ export class CenterRuntime {
       operation: 'execute',
       message: `分组已变更：${endpoints.map((item) => item.id).join('、')}`
     })
+  }
+
+  listApiKeys(): ApiKeyPublic[] {
+    return this.config.apiKeys.map(toPublicApiKey)
+  }
+
+  createApiKey(input: CreateApiKeyInput): { key: ApiKeyPublic; token: string } {
+    const { key, token, apiKeys } = createApiKeyRecord(input, this.config.apiKeys)
+    this.persistApiKeys(apiKeys, `创建 API Key：${key.name}（${key.prefix}…）`)
+    return { key, token }
+  }
+
+  updateApiKey(id: string, patch: UpdateApiKeyInput): ApiKeyPublic {
+    const { key, apiKeys } = updateApiKeyRecord(id, patch, this.config.apiKeys)
+    this.persistApiKeys(apiKeys, `更新 API Key：${key.name}（${key.prefix}…）`)
+    return key
+  }
+
+  removeApiKey(id: string): ApiKeyPublic {
+    const { key, apiKeys } = removeApiKeyRecord(id, this.config.apiKeys)
+    this.persistApiKeys(apiKeys, `吊销 API Key：${key.name}（${key.prefix}…）`)
+    return key
+  }
+
+  verifyApiKey(token: string): ApiKeyRecord | null {
+    const matched = verifyApiKeyToken(token, this.config.apiKeys)
+    if (!matched) return null
+    matched.lastUsedAt = new Date().toISOString()
+    return matched
+  }
+
+  private persistApiKeys(apiKeys: ApiKeyRecord[], message: string): void {
+    const next: AppConfig = { ...this.config, apiKeys, updatedAt: new Date().toISOString() }
+    saveConfig(next)
+    this.config = next
+    this.emit({ type: 'config', data: next })
+    this.logger.log({ level: 'audit', tool: 'api-key', operation: 'write', message })
   }
 
   /** 读取某个插件的配置，核心不假设字段结构。 */

@@ -482,7 +482,21 @@ console.log('✓ 调试接口按源直调工具（不需要 MCP 会话）')
 const scoped = await (await fetch(`${API}/api/tools?endpoint=files`)).json()
 assert.deepEqual(
   scoped.tools.map((tool) => tool.qualified),
-  ['fs_list', 'fs_read', 'fs_write', 'fs_edit', 'fs_delete']
+  [
+    'fs_list',
+    'fs_tree',
+    'fs_stat',
+    'fs_find',
+    'fs_search',
+    'fs_read',
+    'fs_write',
+    'fs_append',
+    'fs_edit',
+    'fs_mkdir',
+    'fs_move',
+    'fs_copy',
+    'fs_delete'
+  ]
 )
 console.log('✓ 出口视角的工具清单用裸名（flat）')
 

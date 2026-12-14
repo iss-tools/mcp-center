@@ -23,9 +23,9 @@ packages/               Core libraries (not launched directly)
 └── core/               Core engine: registry, discovery, gateway, endpoints, pipeline, approvals, audit, migration
 
 mcps/                   Built-in toolsets (assembled as builtin MCPs in apps/server)
-├── files/              fs_list / fs_read / fs_write / fs_edit / fs_delete
-├── git/                git_status / git_diff / git_log / git_branch / git_commit
-└── shell/              sh_run / sh_job_list / sh_job_output
+├── files/              fs_list / fs_tree / fs_stat / fs_find / fs_search / fs_read / fs_write / fs_append / fs_edit / fs_mkdir / fs_move / fs_copy / fs_delete
+├── git/                git_status / git_diff / git_log / git_show / git_blame / git_remote / git_branch / git_branch_delete / git_add / git_restore / git_reset / git_checkout / git_merge / git_stash / git_commit / git_fetch / git_pull / git_push
+└── shell/              sh_which / sh_run / sh_job_list / sh_job_output / sh_job_wait / sh_job_kill
 
 plugins/                In-process policy plugins
 └── policy-guard/       Directory boundaries, regex command rules, MCP/tool rules & explainable simulator
