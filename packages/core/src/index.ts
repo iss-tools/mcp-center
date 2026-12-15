@@ -9,8 +9,9 @@ export {
 export type { CreateApiKeyInput, UpdateApiKeyInput } from './api-keys/index.js'
 export { ApprovalQueue } from './approvals/index.js'
 export { CommandHistoryStore, pruneExpiredCommands } from './audit/commands.js'
+export type { CommandHistoryStoreOptions, CommandStore } from './audit/commands.js'
 export { AuditLogger, pruneExpiredLogs } from './audit/logger.js'
-export type { LogInput } from './audit/logger.js'
+export type { AuditLoggerOptions, AuditStore, LogInput } from './audit/logger.js'
 export { moveToTrash, moveToTrashAsync, pruneExpiredTrash } from './audit/trash.js'
 export { builtinDescriptors, builtinGuardFields, centerMcpPackage, createBuiltinSources } from './builtin/index.js'
 export type { BuiltinSource } from './builtin/index.js'
@@ -18,13 +19,14 @@ export type { McpDeps, McpPackage } from '@iss-ai/mcp-center-mcp-kit'
 export {
   centerHome,
   configPath,
+  createFileConfigStore,
   defaultConfig,
   loadConfig,
   normalizeConfig,
   resolveDefaultWorkspace,
   saveConfig
 } from './config/index.js'
-export type { ConfigContext } from './config/index.js'
+export type { ConfigContext, ConfigStore } from './config/index.js'
 export { Discovery, toolAllowed } from './discovery/index.js'
 export type { DiscoveryDeps } from './discovery/index.js'
 export { assertSingleStdio, buildView, endpointSlug, viewTools } from './endpoint/index.js'

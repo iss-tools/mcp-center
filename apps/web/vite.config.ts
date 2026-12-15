@@ -1,7 +1,5 @@
-import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
-import UnoCSS from 'unocss/vite'
 
 // 开发态与 preview 都必须把接口转给执行端，否则静态产物拿不到 /api、/ws 与 /mcp。
 // 端口与执行端保持一致：MCP_CENTER_UI_PORT 改了端口，这里自动跟上。
@@ -18,12 +16,7 @@ const proxy = {
 }
 
 export default defineConfig({
-  plugins: [vue(), UnoCSS()],
-  resolve: {
-    alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url))
-    }
-  },
+  plugins: [vue()],
   build: {
     rollupOptions: {
       output: {
@@ -44,8 +37,6 @@ export default defineConfig({
     proxy
   },
   preview: {
-    // 4173 常被其它项目占用，且 vite 默认只绑 ::1 会让 127.0.0.1 命中别人。
-    // 这里固定 IPv4 + 专属端口，被占用就直接报错，不静默换端口。
     host: '127.0.0.1',
     port: 5180,
     strictPort: true,

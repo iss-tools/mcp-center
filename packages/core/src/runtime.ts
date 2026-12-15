@@ -1,7 +1,6 @@
 import type { GuardContext, GuardResult, PluginHost } from '@iss-ai/mcp-center-plugin-sdk'
 import type { GuardField, McpDeps, McpPackage } from '@iss-ai/mcp-center-mcp-kit'
 import {
-  VERSION,
   highRiskTools,
   mcpUrlFor,
   parseRelayEndpoint,
@@ -24,6 +23,7 @@ import {
   type ShellJob,
   type StatePayload
 } from '@iss-ai/mcp-center-shared'
+import { VERSION } from '@iss-ai/mcp-center-shared/node'
 import {
   createApiKeyRecord,
   removeApiKeyRecord,
@@ -33,11 +33,18 @@ import {
   type UpdateApiKeyInput
 } from './api-keys/index.js'
 import { ApprovalQueue } from './approvals/index.js'
-import { CommandHistoryStore } from './audit/commands.js'
-import { AuditLogger } from './audit/logger.js'
+import { CommandHistoryStore, type CommandStore } from './audit/commands.js'
+import { AuditLogger, type AuditStore } from './audit/logger.js'
 import { pruneExpiredTrash } from './audit/trash.js'
 import { killJobTree } from './builtin/process.js'
-import { configPath, generateChannel, normalizeConfig, saveConfig, type ConfigContext } from './config/index.js'
+import {
+  configPath,
+  generateChannel,
+  normalizeConfig,
+  saveConfig,
+  type ConfigContext,
+  type ConfigStore
+} from './config/index.js'
 import { Discovery } from './discovery/index.js'
 import { buildView, type ToolView } from './endpoint/index.js'
 import {
@@ -78,6 +85,12 @@ export interface RuntimeDeps {
   pluginHost: PluginHost
   /** 内置工具集包（files / git / shell ...），按数组顺序注册。 */
   mcps: McpPackage[]
+  /** 可选自定义配置持久化适配器（不传时默认写入本地 config.json）。 */
+  configStore?: ConfigStore
+  /** 可选自定义审计日志存储适配器（不传时默认写入本地按天 NDJSON 文件）。 */
+  auditStore?: AuditStore
+  /** 可选自定义命令执行历史存储适配器（不传时默认写入本地按天 JSON 文件）。 */
+  commandStore?: CommandStore
 }
 
 /**
@@ -89,8 +102,8 @@ export interface RuntimeDeps {
 export class CenterRuntime {
   readonly startedAt = new Date().toISOString()
   readonly version = VERSION
-  readonly logger = new AuditLogger()
-  readonly commandHistory = new CommandHistoryStore()
+  readonly logger: AuditStore
+  readonly commandHistory: CommandStore
   readonly approvals = new ApprovalQueue()
   readonly jobs = new Map<string, ShellJob>()
   readonly registry: ServerRegistry
@@ -114,6 +127,8 @@ export class CenterRuntime {
     private readonly deps: RuntimeDeps
   ) {
     this.config = config
+    this.logger = deps.auditStore ?? new AuditLogger()
+    this.commandHistory = deps.commandStore ?? new CommandHistoryStore()
 
     const endpoint = parseRelayEndpoint(config.relayUrl)
     this.relayStatus = {
@@ -200,9 +215,9 @@ export class CenterRuntime {
 
   /** 启动时清理过期日志/命令历史/回收站，恢复历史日志，并连上所有启用的 MCP；失败只影响单条。 */
   async start(): Promise<void> {
-    this.logger.prune()
-    this.logger.hydrate()
-    this.commandHistory.prune()
+    this.logger.prune?.()
+    this.logger.hydrate?.()
+    this.commandHistory.prune?.()
     pruneExpiredTrash()
     await this.discovery.start()
   }
@@ -225,7 +240,7 @@ export class CenterRuntime {
       updatedAt: new Date().toISOString()
     }
     assertUniqueEndpointChannels(next.endpoints, next.channel)
-    saveConfig(next)
+    this.persistConfig(next)
     this.config = next
     this.relayStatus = {
       ...this.relayStatus,
@@ -237,7 +252,6 @@ export class CenterRuntime {
     this.emit({ type: 'status', data: this.statusSummary() })
     this.announceExposure()
     if (JSON.stringify(previous.servers) !== JSON.stringify(next.servers)) {
-      // 走配置迁移（例如首次从 v2 升上来补 builtin）时才需要整体替换与重新发现。
       this.registry.replaceAll(next.servers)
       void this.discovery.sync(previous.servers)
     }
@@ -392,7 +406,7 @@ export class CenterRuntime {
 
   private persistEndpoints(endpoints: Endpoint[]): void {
     const next: AppConfig = { ...this.config, endpoints, updatedAt: new Date().toISOString() }
-    saveConfig(next)
+    this.persistConfig(next)
     this.config = next
     this.emit({ type: 'config', data: next })
     this.emit({ type: 'status', data: this.statusSummary() })
@@ -435,7 +449,7 @@ export class CenterRuntime {
 
   private persistApiKeys(apiKeys: ApiKeyRecord[], message: string): void {
     const next: AppConfig = { ...this.config, apiKeys, updatedAt: new Date().toISOString() }
-    saveConfig(next)
+    this.persistConfig(next)
     this.config = next
     this.emit({ type: 'config', data: next })
     this.logger.log({ level: 'audit', tool: 'api-key', operation: 'write', message })
@@ -504,7 +518,7 @@ export class CenterRuntime {
     const previous = this.config.channel
     const next = normalizeConfig({ channel: generateChannel() }, this.config, this.configContext())
     assertUniqueEndpointChannels(next.endpoints, next.channel)
-    saveConfig(next)
+    this.persistConfig(next)
     this.config = next
     this.relayStatus = { ...this.relayStatus, channel: next.channel, mcpUrl: this.mcpUrl }
     this.emit({ type: 'config', data: next })
@@ -533,7 +547,7 @@ export class CenterRuntime {
       workspace: this.config.workspace,
       uiPort: this.config.uiPort,
       localApi: this.localApi,
-      configPath: configPath(),
+      configPath: this.deps.configStore?.location ?? configPath(),
       toolCount: tools.length,
       serverCount: this.config.servers.length,
       readyServers: servers.filter((server) => server.status === 'ready').length,
@@ -577,8 +591,8 @@ export class CenterRuntime {
     this.jobs.clear()
     for (const source of this.builtin) source.dispose()
     void this.discovery.close()
-    this.logger.flush()
-    this.commandHistory.flush()
+    this.logger.flush?.()
+    this.commandHistory.flush?.()
   }
 
   private assertNoGroupIdCollision(entries: ServerEntry[]): void {
@@ -596,7 +610,7 @@ export class CenterRuntime {
     let outcome: { result: T; changedId: string }
     try {
       outcome = mutate()
-      saveConfig(this.config)
+      this.persistConfig(this.config)
     } catch (error) {
       this.registry.replaceAll(beforeServers)
       this.config = beforeConfig
@@ -613,6 +627,21 @@ export class CenterRuntime {
       message: 'MCP 列表已更新'
     })
     return outcome.result
+  }
+
+  private persistConfig(next: AppConfig): void {
+    if (this.deps.configStore) {
+      void Promise.resolve(this.deps.configStore.save(next)).catch((error) => {
+        this.logger.log({
+          level: 'error',
+          tool: 'system',
+          operation: 'write',
+          message: `配置持久化失败：${error instanceof Error ? error.message : String(error)}`
+        })
+      })
+      return
+    }
+    saveConfig(next)
   }
 
   private persistServers(servers: ServerEntry[]): void {
@@ -640,7 +669,7 @@ export class CenterRuntime {
     })
   }
 
-  /** 配置层需要的东西：插件宿主 + 内置源声明（决定默认注册项与 v3 迁移目标）。 */
+  /** 配置层需要的东西：插件宿主 + 内置源声明（决定默认注册项）。 */
   private configContext(): ConfigContext {
     return { host: this.deps.pluginHost, builtins: builtinDescriptors(this.deps.mcps) }
   }

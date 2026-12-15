@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseRelayEndpoint, type LocalRelayStatus } from '@iss-ai/mcp-center-shared'
 import type { CenterRuntime } from '@iss-ai/mcp-center-core'
 
@@ -12,10 +13,20 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+function resolveWorkerPackageEntry(): string | null {
+  try {
+    const resolved = import.meta.resolve('@iss-ai/mcp-center-worker')
+    return resolved.startsWith('file://') ? fileURLToPath(resolved) : resolved
+  } catch {
+    return null
+  }
+}
+
 /** Locate the built relay entry so the daemon can run it as a child process. */
 export function relayEntryPoint(): string | null {
   const candidates = [
     process.env.MCP_CENTER_RELAY_ENTRY,
+    resolveWorkerPackageEntry(),
     path.resolve(import.meta.dirname, '../../../worker/dist/index.js'),
     path.resolve(process.cwd(), 'apps/worker/dist/index.js')
   ].filter((item): item is string => Boolean(item))

@@ -14,7 +14,6 @@ import {
 } from '@iss-ai/mcp-center-plugin-sdk'
 import {
   defaultPolicy,
-  type LegacyPolicyConfig,
   type PathRoot,
   type PathScope,
   type PolicyConfig,
@@ -79,8 +78,7 @@ function containsShellControlSyntax(command: string): boolean {
 }
 
 /**
- * 即使命中只读放行规则，也不能放过带执行或写盘语义的子命令/参数
- * （同时保护已落盘的旧版默认规则不被绕过）。
+ * 即使命中只读放行规则，也不能放过带执行或写盘语义的子命令/参数。
  */
 function hasUnsafeAllowCommand(command: string): boolean {
   if (/^find\b/i.test(command)) {
@@ -365,49 +363,6 @@ function normalizeMatch(input: PolicyMatch | undefined): PolicyMatch | null {
   return Object.keys(match).length > 0 ? match : null
 }
 
-/** v1 → v2：命令规则与 MCP 规则都是「条件 + 结论」，编译后进同一张表。 */
-export function compileLegacyConfig(raw: LegacyPolicyConfig): Partial<PolicyConfig> {
-  const rules: PolicyRule[] = []
-
-  for (const [index, rule] of (raw.commandRules ?? []).entries()) {
-    if (!rule || typeof rule.pattern !== 'string' || !rule.pattern.trim()) continue
-    rules.push({
-      id: rule.id?.trim() || `rule-${index + 1}`,
-      note: rule.note,
-      enabled: rule.enabled !== false,
-      match: { command: rule.pattern },
-      decision: asDecision(rule.decision, 'ask')
-    })
-  }
-
-  for (const [index, rule] of (raw.serverRules ?? []).entries()) {
-    if (!rule || typeof rule.serverId !== 'string' || !rule.serverId.trim()) continue
-    const tools = (rule.tools ?? []).filter((tool) => typeof tool === 'string' && tool.trim())
-    rules.push({
-      id: rule.id?.trim() || `server-rule-${index + 1}`,
-      note: rule.note,
-      enabled: rule.enabled !== false,
-      match: { mcp: [rule.serverId.trim()], ...(tools.length > 0 ? { tool: tools } : {}) },
-      decision: asDecision(rule.decision, 'ask')
-    })
-  }
-
-  return {
-    version: 2,
-    rules,
-    // v1 的档位只表达「未命中怎么办」：relaxed 放行，strict / balanced 询问。
-    defaultDecision: raw.mode === 'relaxed' ? 'allow' : 'ask'
-  }
-}
-
-/** 只认「没有 version 又带 v1 字段」的补丁，避免把 v2 的部分提交也当旧配置。 */
-export function isLegacyConfig(raw: unknown): raw is LegacyPolicyConfig {
-  if (!raw || typeof raw !== 'object') return false
-  const value = raw as Record<string, unknown>
-  if (value.version === 2) return false
-  return 'commandRules' in value || 'serverRules' in value || 'mode' in value
-}
-
 export function normalizePolicyConfig(
   input: Partial<PolicyConfig> | undefined,
   cwd: string,
@@ -478,14 +433,8 @@ export function createPolicyGuardPlugin(): CenterPlugin<PolicyConfig> {
     config: {
       defaults: ({ workspace }) => defaultPolicy(workspace),
       normalize: (raw, fallback, context) => {
-        const patch = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
-        // 旧配置在合并前先编译，否则 v2 的默认规则会把 v1 的规则盖掉。
-        const migrated = isLegacyConfig(patch) ? compileLegacyConfig(patch as LegacyPolicyConfig) : {}
-        return normalizePolicyConfig(
-          { ...fallback, ...(patch as Partial<PolicyConfig>), ...migrated },
-          context.workspace,
-          context.previousWorkspace
-        )
+        const patch = raw && typeof raw === 'object' ? (raw as Partial<PolicyConfig>) : {}
+        return normalizePolicyConfig({ ...fallback, ...patch }, context.workspace, context.previousWorkspace)
       },
       describe: (config) => ({
         enabled: config.enabled,
@@ -503,5 +452,4 @@ export function createPolicyGuardPlugin(): CenterPlugin<PolicyConfig> {
 
 export const policyGuardPlugin = createPolicyGuardPlugin()
 
-export { DEFAULT_COMMAND_RULES } from './types.js'
 export default policyGuardPlugin

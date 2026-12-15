@@ -23,40 +23,15 @@ function normalize(input: unknown, fallback = base()) {
   return normalizeConfig(input, fallback, ctx)
 }
 
-describe('配置归一化与迁移', () => {
-  it('v1 的顶层 policy 搬进 plugins["policy-guard"]', () => {
-    const next = normalize(
-      { version: 1, policy: { enabled: false, mode: 'relaxed', roots: [{ path: '/srv', mode: 'ro' }] } },
-      base()
-    )
-    const guard = next.plugins['policy-guard'] as { enabled: boolean; mode: string; roots: unknown[] }
-    expect(guard.enabled).toBe(false)
-    expect(guard.mode).toBe('relaxed')
-    expect(guard.roots).toHaveLength(1)
-    expect(next.version).toBe(4)
-  })
-
-  it('v2 没有 servers 时补上内置源，其余上游不受影响', () => {
-    const next = normalize({ version: 2 }, base())
+describe('配置归一化', () => {
+  it('缺省 servers 时使用默认内置源', () => {
+    const next = normalize({}, base())
     expect(next.servers.map((entry) => entry.id)).toEqual(['files', 'git'])
     expect(next.servers.every((entry) => entry.transport === 'builtin')).toBe(true)
   })
 
-  it('v3 的单条 local 按工厂装配拆成多个内置源', () => {
-    const next = normalize(
-      {
-        version: 3,
-        servers: [{ id: 'local', name: '本机执行器', transport: 'builtin', enabled: false, expose: true }]
-      },
-      base()
-    )
-    expect(next.servers.map((entry) => entry.id)).toEqual(['files', 'git'])
-    // 开关与可见性跟着旧的那条走，升级不会把用户关掉的工具重新打开。
-    expect(next.servers.every((entry) => entry.enabled === false)).toBe(true)
-  })
-
-  it('v3 没有 endpoints 时补一个全量出口', () => {
-    const next = normalize({ version: 3 }, base())
+  it('缺省 endpoints 时补一个全量出口', () => {
+    const next = normalize({}, base())
     expect(next.endpoints).toHaveLength(1)
     expect(next.endpoints[0]).toMatchObject({ id: 'all', sources: '*', naming: 'auto', enabled: true })
     expect(next.endpoints[0].transports).toContain('stdio')
@@ -66,7 +41,7 @@ describe('配置归一化与迁移', () => {
     const next = normalize(
       {
         servers: [
-          { id: 'local', name: '本机执行器', transport: 'builtin' },
+          { id: 'files', name: '文件工具集', transport: 'builtin' },
           { id: 'BAD ID', transport: 'stdio', command: 'node' },
           { id: 'no-command', transport: 'stdio' },
           { id: 'remote', transport: 'http', url: 'https://mcp.example.com/mcp' }
@@ -74,7 +49,7 @@ describe('配置归一化与迁移', () => {
       },
       base()
     )
-    expect(next.servers.map((entry) => entry.id)).toEqual(['files', 'git', 'remote'])
+    expect(next.servers.map((entry) => entry.id)).toEqual(['files', 'remote'])
   })
 
   it('写坏的出口被跳过，合法的照常保留', () => {
@@ -104,18 +79,6 @@ describe('配置归一化与迁移', () => {
     )
     expect(next.endpoints).toHaveLength(1)
     expect(next.endpoints[0].name).toBe('编码')
-  })
-
-  it('旧的 trycloudflare relayUrl 转成公网入口，中继回到本机', () => {
-    const next = normalize(
-      { relayUrl: 'https://random-words.trycloudflare.com' },
-      { ...base(), relayUrl: 'http://127.0.0.1:8787' }
-    )
-    expect(next.relayUrl).toBe('http://127.0.0.1:8787')
-    expect(next.ingress).toMatchObject({
-      mode: 'cloudflare-quick',
-      publicOrigin: 'https://random-words.trycloudflare.com'
-    })
   })
 
   it('非法 channel / 端口 / 超时回退到默认值并夹紧范围', () => {
@@ -208,24 +171,9 @@ describe('配置归一化与迁移', () => {
     expect(next.updatedAt).toBe(stamp)
   })
 
-  it('AuditLogger 按日期追加 NDJSON (.jsonl)，兼容读取旧版 .json 并拒绝非法日期格式', () => {
+  it('AuditLogger 按日期追加 NDJSON (.jsonl) 并拒绝非法日期格式', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-audit-jsonl-'))
     try {
-      // 旧版 .json 仍可被 hydrate 读取
-      fs.writeFileSync(
-        path.join(dir, 'audit-2026-12-11.json'),
-        JSON.stringify([
-          {
-            id: 'legacy-1',
-            time: '2026-12-11T09:00:00.000Z',
-            level: 'info',
-            tool: 'legacy',
-            operation: 'read',
-            message: 'old'
-          }
-        ])
-      )
-
       const writer = new AuditLogger(dir)
       writer.log({
         level: 'audit',
@@ -252,9 +200,8 @@ describe('配置归一化与迁移', () => {
       expect((JSON.parse(lines[0]) as { command?: string }).command).toBe('git status')
 
       const reader = new AuditLogger(dir)
-      expect(reader.hydrate()).toBe(2)
+      expect(reader.hydrate()).toBe(1)
       expect(reader.recent(10)[0].command).toBe('git status')
-      expect(reader.recent(10)[1].id).toBe('legacy-1')
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

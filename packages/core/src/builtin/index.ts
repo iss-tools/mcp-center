@@ -22,7 +22,7 @@ export const centerMcpPackage: McpPackage = defineMcpPackage({
   tools: metaTools
 })
 
-/** 装配用的源描述：配置默认值、v3 迁移与控制台的源列表都读它。 */
+/** 装配用的源描述：配置默认值与控制台的源列表都读它。 */
 export function builtinDescriptors(mcps: McpPackage[]): BuiltinSourceDescriptor[] {
   return [centerMcpPackage, ...mcps].map((pkg) => ({
     id: pkg.id,

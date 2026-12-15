@@ -6,7 +6,7 @@ import {
   summarizeToolResult,
   type CatalogTool
 } from '@iss-ai/mcp-center-shared'
-import type { AuditLogger } from '../audit/logger.js'
+import type { AuditStore } from '../audit/logger.js'
 import { toolAllowed, type Discovery } from '../discovery/index.js'
 import { isFlatView, viewTools, type ToolView } from '../endpoint/index.js'
 import { PolicyError, type Pipeline } from '../pipeline/index.js'
@@ -16,7 +16,7 @@ export interface GatewayDeps {
   registry: ServerRegistry
   discovery: Discovery
   pipeline: Pipeline
-  logger: AuditLogger
+  logger: AuditStore
   /** 内置执行器的工作区；网关级拦截拿它当 cwd，而不是网关所在进程的 cwd。 */
   workspace(): string
 }

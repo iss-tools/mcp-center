@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { isInside } from '@iss-ai/mcp-center-shared'
+import { isInside } from '@iss-ai/mcp-center-shared/node'
 import { realPathFor } from '../src/paths.js'
 
 let tmp: string

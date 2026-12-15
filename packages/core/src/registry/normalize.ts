@@ -161,7 +161,7 @@ function parseOptionalTimeout(value: unknown): number | undefined {
 
 /**
  * 归一化配置文件里的整个列表：单条写坏只丢这一条，不让整份配置失效。
- * `raw` 不是数组（例如旧的 v2 配置）时沿用默认值。
+ * `raw` 不是数组时沿用默认值。
  */
 export function normalizeServers(raw: unknown, fallback: ServerEntry[]): ServerEntry[] {
   if (!Array.isArray(raw)) return fallback

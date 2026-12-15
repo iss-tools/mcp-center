@@ -97,11 +97,9 @@ export interface PluginConfigContribution<TConfig = unknown> {
  *
  * - `intercept`：唯一判定入口。每个注册上游（内置执行器与 stdio / http / 中继）
  *   的每次工具调用都会走它；返回 `ask` 时由核心转成一次人工审批。
- * - `authorize`：旧的操作级钩子，仅在插件没有实现 `intercept` 时作为回退，保留
- *   是为了不打断已有的第三方插件。
  * - `explain`：试算。同样的上下文、同样的规则，但只返回结论与过程。
  *
- * 三个钩子都是可选的：没实现的那个不参与判定。
+ * 两个钩子都是可选的：没实现的那个不参与判定。
  */
 export interface CenterPlugin<TConfig = unknown> {
   name: string
@@ -109,8 +107,6 @@ export interface CenterPlugin<TConfig = unknown> {
   description: string
   config?: PluginConfigContribution<TConfig>
   intercept?(context: CallContext, config: TConfig): GuardResult | Promise<GuardResult>
-  /** @deprecated 用 `intercept` 代替；核心只在它缺席时回退到这里。 */
-  authorize?(context: GuardContext, config: TConfig): GuardResult | Promise<GuardResult>
   explain?(context: CallContext, config: TConfig): ExplainResult | Promise<ExplainResult>
 }
 
@@ -124,12 +120,12 @@ export interface PluginSummary {
 
 export {
   DECISION_WEIGHT,
-  isInside,
   matchesToolPattern,
   qualifyTool,
   splitQualifiedTool,
   TOOL_SEPARATOR
 } from '@iss-ai/mcp-center-shared'
+export { isInside } from '@iss-ai/mcp-center-shared/node'
 export * from './path.js'
 
 /** 多插件结论取最严格的一档；插件抛错按 deny 处理（失败关闭）。 */
@@ -204,12 +200,22 @@ export class PluginHost {
    * 因为「没装策略插件」等价于不做限制。
    */
   async intercept(context: CallContext, configs: Record<string, unknown>): Promise<GuardResult> {
-    return this.collect(context, configs)
-  }
+    const results: GuardResult[] = []
+    for (const plugin of this.registered) {
+      if (!plugin.intercept) continue
+      const config = configs[plugin.name] ?? plugin.config?.defaults({ workspace: context.cwd })
+      try {
+        results.push(await plugin.intercept(context, config))
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        return { decision: 'deny', reason: `插件 ${plugin.name} 校验失败：${message}` }
+      }
+    }
 
-  /** 旧名字，保留给 `policy_check` 之类的只读诊断入口。 */
-  async evaluate(context: CallContext, configs: Record<string, unknown>): Promise<GuardResult> {
-    return this.intercept(context, configs)
+    if (results.length === 0) {
+      return { decision: 'allow', reason: '没有插件对该调用施加限制' }
+    }
+    return strictest(results)
   }
 
   /** 试算：把每个插件给出的判定过程摊平成一条链，结论取最严格者。 */
@@ -240,30 +246,5 @@ export class PluginHost {
     const merged = strictest(results)
     const owner = results.find((item) => item.decision === merged.decision) ?? results[0]
     return { ...owner, decision: merged.decision, steps: results.flatMap((item) => item.steps) }
-  }
-
-  private async collect(context: CallContext, configs: Record<string, unknown>): Promise<GuardResult> {
-    const results: GuardResult[] = []
-    for (const plugin of this.registered) {
-      const config = configs[plugin.name] ?? plugin.config?.defaults({ workspace: context.cwd })
-      try {
-        if (plugin.intercept) {
-          results.push(await plugin.intercept(context, config))
-          continue
-        }
-        // 兼容只实现了旧钩子的插件：它有 operation 才有意义。
-        if (plugin.authorize && context.operation) {
-          results.push(await plugin.authorize(context as never, config))
-        }
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        return { decision: 'deny', reason: `插件 ${plugin.name} 校验失败：${message}` }
-      }
-    }
-
-    if (results.length === 0) {
-      return { decision: 'allow', reason: '没有插件对该调用施加限制' }
-    }
-    return strictest(results)
   }
 }

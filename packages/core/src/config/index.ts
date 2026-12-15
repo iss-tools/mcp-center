@@ -5,9 +5,7 @@ import path from 'node:path'
 import {
   CONFIG_VERSION,
   SUPPORTED_LOCALE_CODES,
-  configPath,
   defaultEndpoints,
-  legacyConfigPath,
   normalizeApiKeys,
   normalizeEndpoints,
   normalizePublicOrigin,
@@ -15,27 +13,25 @@ import {
   type IngressConfig,
   type IngressMode,
   type LocalePreference,
-  type ServerEntry,
   type ThemeMode
 } from '@iss-ai/mcp-center-shared'
+import { configPath } from '@iss-ai/mcp-center-shared/node'
 import type { PluginHost } from '@iss-ai/mcp-center-plugin-sdk'
 import { defaultServers, normalizeServers, type BuiltinSourceDescriptor } from '../registry/normalize.js'
 
-export { centerHome, configPath, normalizePublicOrigin } from '@iss-ai/mcp-center-shared'
+export { normalizePublicOrigin } from '@iss-ai/mcp-center-shared'
+export { centerHome, configPath } from '@iss-ai/mcp-center-shared/node'
 
 /**
  * 配置层的两个外部依赖：插件宿主与内置源声明。
  *
  * core 不认识任何具体插件或工具集，所以默认值必须由应用层注进来；
- * 内置源列表同时决定「首次启动生成哪几条 builtin 注册项」与「v3 的 local 迁移到哪」。
+ * 内置源列表决定首次启动生成哪几条 builtin 注册项。
  */
 export interface ConfigContext {
   host: PluginHost
   builtins: BuiltinSourceDescriptor[]
 }
-
-/** v3 之前唯一的内置执行器 id，迁移时按它识别。 */
-const LEGACY_BUILTIN_ID = 'local'
 
 export function generateChannel(): string {
   return crypto.randomBytes(18).toString('base64url')
@@ -165,61 +161,22 @@ export function defaultConfig(ctx: ConfigContext, workspace = resolveDefaultWork
   }
 }
 
-/**
- * v3 把内置能力全部装在一条 `local` 注册项里。v4 按工具集拆成多个源，
- * 所以升级时把那条 local 换成当前装配的每个内置源，并继承它的开关与超时。
- */
-function migrateLegacyBuiltin(servers: ServerEntry[], builtins: BuiltinSourceDescriptor[], now: string): ServerEntry[] {
-  const legacy = servers.find((entry) => entry.transport === 'builtin' && entry.id === LEGACY_BUILTIN_ID)
-  if (!legacy) return servers
-
-  const kept = servers.filter((entry) => entry !== legacy)
-  const added = builtins
-    .filter((source) => !kept.some((entry) => entry.id === source.id))
-    .map((source) => ({
-      ...defaultServers(now, [source])[0],
-      enabled: legacy.enabled,
-      expose: legacy.expose,
-      ...(legacy.timeoutMs !== undefined ? { timeoutMs: legacy.timeoutMs } : {})
-    }))
-  return [...added, ...kept]
-}
-
 export function normalizeConfig(input: unknown, fallback: AppConfig, ctx: ConfigContext): AppConfig {
   const raw = (input && typeof input === 'object' ? input : {}) as Partial<AppConfig>
   const workspace = normalizeWorkspace(raw.workspace, fallback.workspace)
 
-  // v1 的 `policy` 字段与旧版控制台的 patch 都迁到 plugins 映射里。
-  const rawPlugins: Record<string, unknown> = { ...(raw.plugins ?? {}) }
-  const legacyPolicy = (raw as { policy?: unknown }).policy
-  if (legacyPolicy !== undefined) rawPlugins['policy-guard'] = legacyPolicy
-  const plugins = ctx.host.normalize(rawPlugins, fallback.plugins, {
+  const plugins = ctx.host.normalize({ ...(raw.plugins ?? {}) }, fallback.plugins, {
     workspace,
     previousWorkspace: fallback.workspace
   })
 
-  // v2 及更早没有 servers：补上内置源，行为与升级前一致。
-  const servers = migrateLegacyBuiltin(
-    normalizeServers(raw.servers, fallback.servers),
-    ctx.builtins,
-    new Date().toISOString()
-  )
-
-  // v3 没有 endpoints：用默认的全量出口，对外表现与升级前完全一致。
+  const servers = normalizeServers(raw.servers, fallback.servers)
   const endpoints = normalizeEndpoints(
     raw.endpoints,
     fallback.endpoints.length > 0 ? fallback.endpoints : defaultEndpoints()
   )
-
-  // An older build wrote the quick tunnel URL into relayUrl. That address dies
-  // with the tunnel, so keep it as the public entrance instead of the dial-out
-  // target, and point the center back at the local relay.
-  let relayUrl = normalizeRelayUrl(raw.relayUrl, fallback.relayUrl)
-  let ingress = normalizeIngress(raw.ingress ?? fallback.ingress, fallback.ingress)
-  if (!raw.ingress && /\.trycloudflare\.com$/i.test(relayUrl)) {
-    ingress = { mode: 'cloudflare-quick', publicOrigin: relayUrl }
-    relayUrl = fallback.relayUrl
-  }
+  const relayUrl = normalizeRelayUrl(raw.relayUrl, fallback.relayUrl)
+  const ingress = normalizeIngress(raw.ingress ?? fallback.ingress, fallback.ingress)
 
   return {
     version: CONFIG_VERSION,
@@ -247,25 +204,23 @@ export function normalizeConfig(input: unknown, fallback: AppConfig, ctx: Config
   }
 }
 
-export function loadConfig(ctx: ConfigContext): AppConfig {
-  const file = configPath()
+export interface ConfigStore {
+  /** 读取持久化配置；返回 null 或 undefined 时将自动生成默认配置并初始化保存。 */
+  load: (
+    ctx: ConfigContext
+  ) => AppConfig | Partial<AppConfig> | null | undefined | Promise<AppConfig | Partial<AppConfig> | null | undefined>
+  /** 持久化最新配置（支持同步或异步写入数据库、远程存储或自定义文件）。 */
+  save: (config: AppConfig) => void | Promise<void>
+  /** 可选：展示在控制台状态里的存储路径或标识。 */
+  location?: string
+}
+
+export function loadConfig(ctx: ConfigContext, customPath?: string): AppConfig {
+  const file = customPath ? path.resolve(customPath) : configPath()
   const fallback = defaultConfig(ctx)
 
   if (!fs.existsSync(file)) {
-    // 从 mcp-center 改名过来：老配置能读就读，读通后立刻写到新目录。
-    const legacy = legacyConfigPath()
-    if (fs.existsSync(legacy)) {
-      try {
-        const parsed = JSON.parse(fs.readFileSync(legacy, 'utf8')) as unknown
-        const migrated = normalizeConfig(parsed, fallback, ctx)
-        saveConfig(migrated)
-        console.error(`[mcp-center] 已从旧版配置迁移：${legacy} -> ${file}`)
-        return migrated
-      } catch {
-        // 老配置坏了就走默认值，下面会写一份新的。
-      }
-    }
-    saveConfig(fallback)
+    saveConfig(fallback, file)
     return fallback
   }
 
@@ -286,10 +241,19 @@ export function loadConfig(ctx: ConfigContext): AppConfig {
   }
 }
 
-export function saveConfig(config: AppConfig): void {
-  const file = configPath()
+export function saveConfig(config: AppConfig, customPath?: string): void {
+  const file = customPath ? path.resolve(customPath) : configPath()
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
   const tmp = `${file}.${process.pid}.tmp`
   fs.writeFileSync(tmp, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 })
   fs.renameSync(tmp, file)
+}
+
+export function createFileConfigStore(customPath?: string): ConfigStore {
+  const file = customPath ? path.resolve(customPath) : configPath()
+  return {
+    location: file,
+    load: (ctx) => loadConfig(ctx, file),
+    save: (config) => saveConfig(config, file)
+  }
 }

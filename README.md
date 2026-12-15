@@ -53,7 +53,7 @@ Web AI clients cannot spawn local `stdio` processes, while desktop IDEs (Claude 
 
 - **Local Relay + Public Ingress**: Ships with a lightweight local relay (`127.0.0.1:8787`), one-click **Cloudflare Quick / Named Tunnels**, custom reverse-proxy ingress, channel rotation, and public-exposure risk indicators.
 - **Interactive Tool Debugger &amp; Direct HTTP API**: Auto-generated forms from each tool's `inputSchema`, raw `CallToolResult` inspector, and stateless `POST /api/tools/call` invocation.
-- **Modern Web Console &amp; Native Desktop App**: Vue 3 + Tailwind CSS + Reka UI console with **16 languages** (100% coverage, lazy-loaded locale chunks, automatic browser/OS detection), **System / Light / Dark** themes, and cross-platform **Electron** installers (macOS / Windows / Linux).
+- **Modern Web Console &amp; Native Desktop App**: Vue 3 + UnoCSS + Reka UI console (also published as embeddable `@iss-ai/mcp-center-ui`) with **16 languages** (100% coverage, lazy-loaded locale chunks, automatic browser/OS detection), **System / Light / Dark** themes, and cross-platform **Electron** installers (macOS / Windows / Linux).
 
 ## Built-in Toolsets at a Glance
 
@@ -238,22 +238,32 @@ Every tool invocation passes through the `PluginHost` pipeline before reaching a
 
 ## Monorepo Structure
 
-Dependencies flow strictly in one direction: `shared → plugin-sdk → mcp-kit → core → apps/server`. `core` never imports concrete MCP toolsets or plugins — assembly happens solely in `apps/server/src/index.ts`.
+Dependencies flow strictly in one direction: `shared → plugin-sdk → mcp-kit → core → apps/server`, while `packages/client` and `packages/ui` depend only on `shared` (`ui → client → shared`). `core` never imports concrete MCP toolsets or plugins — assembly happens solely in `apps/server/src/app.ts`.
+
+### External Primary Entrypoints (4)
+
+| Package           | Name                        | Responsibility                                                                                                                                                                    |
+| ----------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/server`     | `@iss-ai/mcp-center`        | Main process (`mcp-center` CLI) &amp; programmatic library (`startMcpCenter`): stdio MCP, Streamable HTTP exits, relay client, Control API, static UI, tunnel manager.            |
+| `packages/sdk`    | `@iss-ai/mcp-center-sdk`    | Outermost full-capability extension facade (`createMcpCenter`, custom MCPs, plugins, persistence stores, in-process domain APIs, plus `/client` subpath).                         |
+| `packages/ui`     | `@iss-ai/mcp-center-ui`     | Self-contained embeddable Vue 3 + UnoCSS + Reka UI console library (`McpConsole`, `McpCenterProvider`, 16 lazy-loaded languages, custom i18n/storage/transport adapters, themes). |
+| `packages/client` | `@iss-ai/mcp-center-client` | Lightweight browser &amp; Node.js HTTP/WebSocket client for Control API (`/api/*`), `/ws` events, and Open API (`/api/v1/*`). Depends only on `shared`.                           |
+
+### Internal &amp; Advanced Modules (11)
 
 | Package                | Name                                     | Responsibility                                                                                                                                                                                                                                                                      |
 | ---------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/server`          | `@iss-ai/mcp-center-server`              | Main process (`mcp-center` CLI): stdio MCP, Streamable HTTP exits, relay client, Control API, static UI, tunnel manager, and sole assembly point.                                                                                                                                   |
-| `apps/web`             | `@iss-ai/mcp-center-web`                 | Vue 3 + Vite + Tailwind CSS + Reka UI console (16 lazy-loaded languages, System/Light/Dark themes).                                                                                                                                                                                 |
-| `apps/worker`          | `@iss-ai/mcp-center-worker`              | Lightweight relay server routing HTTP JSON-RPC over outbound WebSocket rooms by `channel`.                                                                                                                                                                                          |
-| `apps/electron`        | `@iss-ai/mcp-center-electron`            | Cross-platform Electron desktop shell managing local server/relay lifecycle and native dialogs.                                                                                                                                                                                     |
-| `packages/shared`      | `@iss-ai/mcp-center-shared`              | Pure TypeScript types, constants, and helpers (`config`, `endpoint`, `registry`, `policy`, `tool-name`, `path`). Zero runtime dependencies.                                                                                                                                         |
+| `packages/shared`      | `@iss-ai/mcp-center-shared`              | Pure TypeScript types, control DTOs, constants, and helpers (`config`, `endpoint`, `registry`, `policy`, `tool-name`, `path`). Node.js-only helpers are isolated under `@iss-ai/mcp-center-shared/node`.                                                                            |
 | `packages/plugin-sdk`  | `@iss-ai/mcp-center-plugin-sdk`          | Plugin contract (`CenterPlugin`, `PluginHost`, `CallContext`, `GuardContext`).                                                                                                                                                                                                      |
 | `packages/mcp-kit`     | `@iss-ai/mcp-center-mcp-kit`             | Toolkit scaffolding (`McpPackage`, `adaptToolMap` adapter, unified registration, guard &amp; path helpers).                                                                                                                                                                         |
-| `packages/core`        | `@iss-ai/mcp-center-core`                | Core engine: registry, discovery, gateway, endpoint views, policy pipeline, approval queue, audit &amp; command history, config v4 migration, diagnostic tools.                                                                                                                     |
+| `packages/core`        | `@iss-ai/mcp-center-core`                | Core engine: registry, discovery, gateway, endpoint views, policy pipeline, approval queue, audit &amp; command history, pluggable `ConfigStore`, config v4 migration, diagnostic tools.                                                                                            |
 | `mcps/files`           | `@iss-ai/mcp-center-mcp-files`           | Built-in Files toolset (13 tools): `fs_list`, `fs_tree`, `fs_stat`, `fs_find`, `fs_search`, `fs_read`, `fs_write`, `fs_append`, `fs_edit`, `fs_mkdir`, `fs_move`, `fs_copy`, `fs_delete`.                                                                                           |
 | `mcps/git`             | `@iss-ai/mcp-center-mcp-git`             | Built-in Git toolset (18 tools): `git_status`, `git_diff`, `git_log`, `git_show`, `git_blame`, `git_remote`, `git_branch`, `git_branch_delete`, `git_add`, `git_restore`, `git_reset`, `git_checkout`, `git_merge`, `git_stash`, `git_commit`, `git_fetch`, `git_pull`, `git_push`. |
 | `mcps/shell`           | `@iss-ai/mcp-center-mcp-shell`           | Built-in Shell toolset (6 tools): `sh_which`, `sh_run`, `sh_job_list`, `sh_job_output`, `sh_job_wait`, `sh_job_kill`.                                                                                                                                                               |
 | `plugins/policy-guard` | `@iss-ai/mcp-center-plugin-policy-guard` | Security policy plugin: directory roots, regex command rules, MCP/tool rules, and explainable dry-run evaluation.                                                                                                                                                                   |
+| `apps/worker`          | `@iss-ai/mcp-center-worker`              | Lightweight relay server routing HTTP JSON-RPC over outbound WebSocket rooms by `channel`.                                                                                                                                                                                          |
+| `apps/web`             | `@iss-ai/mcp-center-web`                 | Private standalone Vite shell consuming `@iss-ai/mcp-center-ui` to build static console assets for server &amp; Electron.                                                                                                                                                           |
+| `apps/electron`        | `@iss-ai/mcp-center-electron`            | Private cross-platform Electron desktop shell managing local server/relay lifecycle and native dialogs.                                                                                                                                                                             |
 
 ## CLI &amp; Scripts
 
@@ -261,7 +271,7 @@ Dependencies flow strictly in one direction: `shared → plugin-sdk → mcp-kit 
 | ----------------------------------------------- | --------------------------------------------------------------------- |
 | `pnpm run dev`                                  | Start local relay + center server + Vite dev console                  |
 | `pnpm run dev:electron`                         | Start Electron desktop app in dev mode                                |
-| `pnpm run build`                                | Build all 12 workspace packages in topological order                  |
+| `pnpm run build`                                | Build all 15 workspace packages in topological order                  |
 | `pnpm run build:electron`                       | Full workspace build + stage Electron bundle resources                |
 | `pnpm run dist:mac` / `dist:win` / `dist:linux` | Build &amp; package desktop installers for macOS / Windows / Linux    |
 | `pnpm run check`                                | Full gate: Prettier check + ESLint + build + typecheck + Vitest       |
@@ -273,7 +283,7 @@ Dependencies flow strictly in one direction: `shared → plugin-sdk → mcp-kit 
 
 | Document                                                        | Description                                                                                       |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| [Architecture &amp; Extension Guide](docs/en/architecture.md)   | Layered architecture, 12-package boundaries, design decisions, and extension points               |
+| [Architecture &amp; Extension Guide](docs/en/architecture.md)   | Layered architecture, 15-package boundaries, design decisions, and extension points               |
 | [System Design](docs/en/system-design.md)                       | Runtime model, v4 config schema, discovery, endpoints, gateway, pipeline, transports, persistence |
 | [Control HTTP &amp; WebSocket API](docs/en/control-api.md)      | Complete REST &amp; `/ws` reference for the local console API                                     |
 | [Plugins &amp; Policy Guard](docs/en/plugins.md)                | `CenterPlugin` SDK contract, `policy-guard` v2 rules, approvals, and custom plugin guide          |

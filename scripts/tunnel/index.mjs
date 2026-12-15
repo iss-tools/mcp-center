@@ -120,7 +120,7 @@ async function loadEngine() {
   if (!fs.existsSync(dist)) {
     log('未找到隧道引擎构建产物，先执行构建…')
     const pnpmBin = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
-    runSync(pnpmBin, ['--filter', '@iss-ai/mcp-center-server...', 'build'], {
+    runSync(pnpmBin, ['--filter', '@iss-ai/mcp-center...', 'build'], {
       cwd: root,
       stdio: 'inherit',
       shell: process.platform === 'win32',

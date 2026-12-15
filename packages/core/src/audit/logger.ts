@@ -2,7 +2,8 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { centerHome, type LogEntry } from '@iss-ai/mcp-center-shared'
+import type { LogEntry } from '@iss-ai/mcp-center-shared'
+import { centerHome } from '@iss-ai/mcp-center-shared/node'
 
 const MAX_ENTRIES = 800
 const MAX_PERSISTED_PER_DAY = 5_000
@@ -10,9 +11,20 @@ const DEFAULT_FLUSH_DELAY_MS = 500
 const DEFAULT_LOG_RETENTION_DAYS = 30
 const DAY_MS = 24 * 60 * 60 * 1000
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/
-const LOG_FILE_PATTERN = /^audit-(\d{4}-\d{2}-\d{2})\.jsonl?$/
+const LOG_FILE_PATTERN = /^audit-(\d{4}-\d{2}-\d{2})\.jsonl$/
 
 export type LogInput = Omit<LogEntry, 'id' | 'time'> & { time?: string }
+
+/** 审计日志持久化与实时订阅契约，供自定义存储实现（如数据库/内存/远程日志系统）注入。 */
+export interface AuditStore {
+  log: (input: LogInput) => LogEntry
+  recent: (limit?: number) => LogEntry[]
+  clear: () => void
+  onLog: (listener: (entry: LogEntry) => void) => () => void
+  prune?: (retentionDays?: number) => number
+  hydrate?: (maxEntries?: number) => number
+  flush?: () => void
+}
 
 export interface AuditLoggerOptions {
   /** 异步防抖落盘间隔（ms），默认 500ms；传 0 表示每次同步立即落盘。 */
@@ -32,10 +44,6 @@ function readLogFile(file: string): LogEntry[] {
   try {
     const text = fs.readFileSync(file, 'utf8').trim()
     if (!text) return []
-    if (file.endsWith('.json')) {
-      const parsed = JSON.parse(text) as unknown
-      return Array.isArray(parsed) ? (parsed as LogEntry[]) : []
-    }
     const entries: LogEntry[] = []
     for (const line of text.split(/\r?\n/)) {
       if (!line.trim()) continue
@@ -106,7 +114,7 @@ async function writeTextAtomicAsync(file: string, content: string, isCurrent: ()
 }
 
 /**
- * 清理超出保留天数的按天审计日志（匹配 `audit-YYYY-MM-DD.jsonl` 及旧版 `.json`）。
+ * 清理超出保留天数的按天审计日志（匹配 `audit-YYYY-MM-DD.jsonl`）。
  * 保留天数设为 0 时跳过清理；清理失败静默忽略，不影响主流程。
  */
 export function pruneExpiredLogs(
@@ -141,7 +149,7 @@ export function pruneExpiredLogs(
  * 并在内存里缓存最近 800 条供控制台实时展示；落盘采用异步防抖批量追加以避免阻塞事件循环，
  * 退出前通过 `flush()` 确保未落盘数据写入磁盘。
  */
-export class AuditLogger {
+export class AuditLogger implements AuditStore {
   private entries: LogEntry[] = []
   private listeners = new Set<(entry: LogEntry) => void>()
   private logDir: string
@@ -164,7 +172,7 @@ export class AuditLogger {
     return pruneExpiredLogs(this.logDir, retentionDays)
   }
 
-  /** 启动时从磁盘加载最近的按天日志（兼容 `.jsonl` 与旧版 `.json`），避免重启后历史记录丢失。 */
+  /** 启动时从磁盘加载最近的按天日志（`.jsonl`），避免重启后历史记录丢失。 */
   hydrate(maxEntries = MAX_ENTRIES): number {
     if (!fs.existsSync(this.logDir)) return 0
     try {

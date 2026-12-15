@@ -30,7 +30,7 @@ export function resolveRuntimePaths(input: ResolvePathsInput): RuntimePaths {
   }
   const repoApps = path.resolve(input.appDir, '..')
   return {
-    serverEntry: path.join(repoApps, 'server', 'dist', 'index.js'),
+    serverEntry: path.join(repoApps, 'server', 'dist', 'cli.js'),
     workerEntry: path.join(repoApps, 'worker', 'dist', 'index.js'),
     webDist: path.join(repoApps, 'web', 'dist')
   }

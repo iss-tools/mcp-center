@@ -1,7 +1,6 @@
 {
   "name": "@iss-ai/mcp-center-shared",
-  "version": "0.1.0",
-  "private": true,
+  "version": "0.2.1",
   "description": "mcp-center 的领域模型：配置、上游注册、工具目录与运行状态",
   "type": "module",
   "sideEffects": false,
@@ -11,10 +10,16 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "import": "./dist/node.js"
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -22,5 +27,21 @@
   },
   "devDependencies": {
     "typescript": "^5.7.3"
+  },
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20.19"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/iss-tools/mcp-center.git",
+    "directory": "packages/shared"
+  },
+  "homepage": "https://github.com/iss-tools/mcp-center#readme",
+  "bugs": {
+    "url": "https://github.com/iss-tools/mcp-center/issues"
   }
 }

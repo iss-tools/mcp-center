@@ -1,7 +1,6 @@
 {
   "name": "@iss-ai/mcp-center-mcp-files",
-  "version": "0.1.0",
-  "private": true,
+  "version": "0.2.1",
   "description": "文件工具集：目录浏览、查找搜索、读写编辑、移动复制与删除，以 builtin 上游注册进 mcp-center",
   "type": "module",
   "main": "dist/index.js",
@@ -13,7 +12,9 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -24,5 +25,21 @@
   },
   "devDependencies": {
     "typescript": "^5.7.3"
+  },
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20.19"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/iss-tools/mcp-center.git",
+    "directory": "mcps/files"
+  },
+  "homepage": "https://github.com/iss-tools/mcp-center#readme",
+  "bugs": {
+    "url": "https://github.com/iss-tools/mcp-center/issues"
   }
 }

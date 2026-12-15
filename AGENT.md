@@ -9,25 +9,27 @@
 - **运行环境**：Node.js `>= 20.19`、pnpm `9.x`（`packageManager: pnpm@9.12.3`，全仓 ESM）
 - **核心技术**：TypeScript 5.7、Vue 3 + Vite + shadcn-vue + UnoCSS + Reka UI、Electron 35、Vitest 3、ESLint 10（flat config）+ Prettier 3
 
-## 2. 工作区结构与职责（12 个包 + `scripts/`）
+## 2. 工作区结构与职责（14 个包 + `scripts/`）
 
 ```text
 apps/
-├── server/          # 主进程（CLI: mcp-center）：stdio / HTTP 出口 / 中继客户端 / 控制台 API / 隧道托管 / 唯一装配点
-├── web/             # Vue 3 + Vite 控制台（16 语言、浅/深/跟随系统主题）
+├── server/          # 主进程与编程入口（@iss-ai/mcp-center，CLI: mcp-center）：stdio / HTTP 出口 / 中继客户端 / 控制台 API / 隧道托管 / 唯一装配点
+├── web/             # 私有独立控制台薄壳（消费 @iss-ai/mcp-center-ui，为 server/electron 提供静态产物）
 ├── worker/          # 轻量中继服务：按 channel 维护出站 WebSocket 房间并转发 JSON-RPC
 └── electron/        # Electron 桌面端壳：托管本地 server/worker、原生目录选择、多平台打包
 
 packages/
-├── shared/          # 纯类型、常量、纯函数（零运行时依赖；server 与 web 共同复用）
+├── shared/          # 纯类型、常量、纯函数（零运行时依赖；server 与 sdk/ui 共同复用）
 ├── plugin-sdk/      # 插件契约（CenterPlugin / PluginHost / GuardContext / CallContext）
 ├── mcp-kit/         # 工具集适配脚手架（McpPackage / adaptToolMap / registerTools / authorizePath / realPathFor）
-└── core/            # 核心引擎（Registry / Discovery / Gateway / Endpoint / Pipeline / Approvals / Audit / Runtime）
+├── core/            # 核心引擎（Registry / Discovery / Gateway / Endpoint / Pipeline / Approvals / Audit / Runtime / ConfigStore / AuditStore / CommandStore）
+├── sdk/             # 最外层全能力扩展门面 SDK（@iss-ai/mcp-center-sdk；createMcpCenter 链式扩展自定义 MCP/插件/持久化 Store、进程内领域操作与 /client 远程客户端）
+└── ui/              # 自包含可嵌入 Vue 3 控制台组件库（@iss-ai/mcp-center-ui；不依赖 sdk，16 语言、浅/深/跟随系统主题、UnoCSS preset、自定义异步存储/传输与 i18n 覆写）
 
 mcps/                # 内置工具集（纯函数 + Zod schema + toolMap，仅依赖 zod）
-├── files/           # fs_list / fs_read / fs_write / fs_edit / fs_delete
-├── git/             # git_status / git_diff / git_log / git_branch / git_commit
-└── shell/           # sh_run / sh_job_list / sh_job_output
+├── files/           # fs_list / fs_read / fs_write / fs_edit / fs_delete 等 13 个工具
+├── git/             # git_status / git_diff / git_log / git_branch / git_commit 等 18 个工具
+└── shell/           # sh_run / sh_job_list / sh_job_output 等 6 个工具
 
 plugins/
 └── policy-guard/    # 策略插件：目录边界、命令正则、MCP/工具规则与可解释试算（explain）
@@ -36,7 +38,7 @@ scripts/
 ├── dev.mjs          # 本地开发一键拉起 worker + server + web
 ├── tunnel/          # Cloudflare 隧道 CLI（index.mjs / prompt.mjs / daemon.mjs）
 ├── e2e/             # 端到端测试（run.mjs / auto.mjs / fixtures/）
-├── release/         # 发版脚本（sync-version.mjs / verify-release.mjs）
+├── release/         # 发版脚本（sync-version.mjs / sync-metadata.mjs / verify-release.mjs / pack-smoke.mjs）
 ├── lib/             # 工作区解析（workspaces.mjs，供 commitlint 与 release 共享）
 └── __tests__/       # 脚本单元测试
 ```
@@ -57,18 +59,18 @@ mcps/* (仅依赖 zod)    |    packages/shared    |    packages/plugin-sdk
 
 - **`mcps/*` 禁止导入**：`@iss-ai/mcp-center-mcp-kit`、`@iss-ai/mcp-center-core`、`@iss-ai/mcp-center-plugin-sdk`、`@modelcontextprotocol/sdk`。
 - **`plugins/*` 禁止导入**：`@iss-ai/mcp-center-core`、`@iss-ai/mcp-center-mcp-kit`。
-- **`packages/core` 不认识具体实现**：只依赖 `McpPackage` 与 `CenterPlugin` 契约，唯一装配点在 `apps/server/src/index.ts` 和 `apps/server/src/builtin-mcps.ts`。
-- **`apps/web` 与 `apps/electron` 不导入任何后端运行时源码**：`apps/web/src/types.ts` 仅从 `@iss-ai/mcp-center-shared` 做 `import type` 复用领域类型，切勿在前端重复定义 `shared` 中已有的类型。
+- **`packages/core` 不认识具体实现**：只依赖 `McpPackage` 与 `CenterPlugin` 契约，唯一装配点在 `apps/server/src/app.ts` 和 `apps/server/src/builtin-mcps.ts`（`apps/server/src/index.ts` 为纯编程 API 出口，`apps/server/src/cli.ts` 为 CLI 入口）。
+- **`packages/ui`、`apps/web` 与 `apps/electron` 不导入任何后端运行时源码**：`packages/ui/src/types.ts` 仅从 `@iss-ai/mcp-center-shared` 做 `import type` 复用领域类型，切勿在前端重复定义 `shared` 中已有的类型。
 
 ## 4. 常见开发任务修改路径
 
-| 任务类型                      | 修改入口与注意事项                                                                                                                                                                                                                                                                              |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **新增/修改内置 MCP 工具**    | 1. 在 `mcps/<domain>/src/` 按 `types.ts` / `helpers.ts` / `actions.ts` / `schema.ts` / `index.ts` 实现纯函数与 schema<br>2. 在 `apps/server/src/builtin-mcps.ts` 的 `adaptToolMap()` 中配置上下文与 `beforeExecute` 授权<br>3. 在 `mcps/<domain>/__tests__/` 补充单元测试                       |
-| **新增/修改策略规则或插件**   | 1. 在 `plugins/policy-guard/src/{types,engine,index}.ts` 实现规则逻辑与 `explain` 步骤<br>2. 如涉及前端预设或配置 UI，同步更新 `apps/web/src/lib/policy-presets.ts` 与 `apps/web/src/views/plugins/`                                                                                            |
-| **新增/修改控制台 API**       | 1. 在 `apps/server/src/console/routes/` 对应路由文件实现处理逻辑<br>2. 前端在 `apps/web/src/lib/api.ts` 与 `apps/web/src/composables/useCenter.ts` 对接<br>3. 同步更新 `docs/{zh,en}/control-api.md`                                                                                            |
-| **修改 Web 控制台 UI / 文案** | 1. 页面放 `apps/web/src/views/*View.vue`，弹窗/子模块拆到 `apps/web/src/components/` 或同目录子组件<br>2. **任何新增或修改的 i18n key 必须同步补齐全部 16 种语言**（`apps/web/src/i18n/{zh-CN,en}.ts` 及 `langs/*.ts`），`apps/web/__tests__/i18n.test.ts` 会严格校验 100% 词条覆盖与占位符一致 |
-| **修改核心运行时/配置**       | 1. 领域类型与纯函数放 `packages/shared/src/`<br>2. 运行时状态与编排放 `packages/core/src/`（大逻辑拆子模块，避免膨胀 `runtime.ts`）<br>3. 配置字段变更须保持 `packages/core/src/config/index.ts` 向后兼容                                                                                       |
+| 任务类型                      | 修改入口与注意事项                                                                                                                                                                                                                                                                                          |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **新增/修改内置 MCP 工具**    | 1. 在 `mcps/<domain>/src/` 按 `types.ts` / `helpers.ts` / `actions.ts` / `schema.ts` / `index.ts` 实现纯函数与 schema<br>2. 在 `apps/server/src/builtin-mcps.ts` 的 `adaptToolMap()` 中配置上下文与 `beforeExecute` 授权<br>3. 在 `mcps/<domain>/__tests__/` 补充单元测试                                   |
+| **新增/修改策略规则或插件**   | 1. 在 `plugins/policy-guard/src/{types,engine,index}.ts` 实现规则逻辑与 `explain` 步骤<br>2. 如涉及前端预设或配置 UI，同步更新 `packages/ui/src/lib/policy-presets.ts` 与 `packages/ui/src/views/plugins/`                                                                                                  |
+| **新增/修改控制台 API**       | 1. 在 `apps/server/src/console/routes/` 对应路由文件实现处理逻辑<br>2. 前端在 `packages/ui/src/lib/api.ts` 与 `packages/ui/src/composables/useCenter.ts` 对接<br>3. 同步更新 `docs/{zh,en}/control-api.md`                                                                                                  |
+| **修改 Web 控制台 UI / 文案** | 1. 页面放 `packages/ui/src/views/*View.vue`，弹窗/子模块拆到 `packages/ui/src/components/` 或同目录子组件<br>2. **任何新增或修改的 i18n key 必须同步补齐全部 16 种语言**（`packages/ui/src/i18n/{zh-CN,en}.ts` 及 `langs/*.ts`），`packages/ui/__tests__/i18n.test.ts` 会严格校验 100% 词条覆盖与占位符一致 |
+| **修改核心运行时/配置**       | 1. 领域类型与纯函数放 `packages/shared/src/`<br>2. 运行时状态与编排放 `packages/core/src/`（大逻辑拆子模块，避免膨胀 `runtime.ts`）<br>3. 配置字段变更须保持 `packages/core/src/config/index.ts` 向后兼容                                                                                                   |
 
 ## 5. 代码风格、命名与体量规范
 
@@ -100,7 +102,7 @@ mcps/* (仅依赖 zod)    |    packages/shared    |    packages/plugin-sdk
 ```bash
 # 开发与构建
 pnpm run dev                 # 同时启动 worker + server + web
-pnpm run build               # 按拓扑顺序构建全部 12 个工作区包
+pnpm run build               # 按拓扑顺序构建全部 15 个工作区包
 pnpm run dev:electron        # 启动 Electron 桌面端开发模式
 
 # 质量闸门（提交前必须通过）
@@ -113,13 +115,14 @@ pnpm run check               # 一键执行 format:check + lint + typecheck + te
 
 # 端到端与发版校验
 pnpm run test:e2e:auto       # 自动拉起隔离中继与中心跑完 E2E 断言（需先 build）
-pnpm run verify:release      # 校验版本、tag 与 CHANGELOG 一致性
+pnpm run pack:smoke          # 校验 13 个公开 npm 包的打包产物完整性
+pnpm run verify:release      # 校验所有公开包版本、tag 与 CHANGELOG 一致性
 ```
 
 - **依赖变更**：修改任意 `package.json` 依赖后必须同步更新 `pnpm-lock.yaml`，并确认 `pnpm install --frozen-lockfile` 通过。
 - **提交信息（Conventional Commits）**：`<type>(<scope>): <subject>`
   - `type`：`feat`、`fix`、`perf`、`refactor`、`docs`、`style`、`test`、`build`、`ci`、`chore`、`revert`、`release`
-  - `scope`：工作区目录名（`server`、`web`、`worker`、`electron`、`core`、`shared`、`plugin-sdk`、`mcp-kit`、`files`、`git`、`shell`、`policy-guard`）或仓库级 scope（`docs`、`scripts`、`deps`、`tooling`、`release`、`repo`），支持逗号多选；标题 ≤ 120 字符，末尾不加句号。
+  - `scope`：工作区目录名（`server`、`web`、`worker`、`electron`、`core`、`shared`、`plugin-sdk`、`mcp-kit`、`sdk`、`ui`、`files`、`git`、`shell`、`policy-guard`）或仓库级 scope（`docs`、`scripts`、`deps`、`tooling`、`release`、`repo`），支持逗号多选；标题 ≤ 120 字符，末尾不加句号。
 
 ## 8. 禁止事项（Red Lines）
 

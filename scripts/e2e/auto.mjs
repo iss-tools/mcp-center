@@ -23,13 +23,12 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-center-e2e-'))
 const workspace = path.join(home, 'workspace')
 fs.mkdirSync(workspace, { recursive: true })
 
-// 先写一份最小配置：隔离目录里没有 config.json 时 loadConfig 会去做旧目录迁移，
-// 那会把开发机上的真实注册表带进测试。
+// 先写一份隔离配置，确保测试使用独立端口、通道与工作区。
 fs.writeFileSync(
   path.join(home, 'config.json'),
   `${JSON.stringify(
     {
-      version: 3,
+      version: 4,
       workspace,
       uiPort: UI_PORT,
       relayUrl: RELAY_URL,
@@ -133,7 +132,7 @@ process.on('exit', () => {
 
 console.log(`临时目录 ${home}`)
 launch('relay', process.execPath, [path.join(ROOT, 'apps/worker/dist/index.js'), '--port', String(RELAY_PORT)], {})
-launch('center', process.execPath, [path.join(ROOT, 'apps/server/dist/index.js'), '--no-stdio'], {
+launch('center', process.execPath, [path.join(ROOT, 'apps/server/dist/cli.js'), '--no-stdio'], {
   MCP_CENTER_HOME: home,
   MCP_CENTER_WORKSPACE: workspace,
   MCP_CENTER_UI_PORT: String(UI_PORT),

@@ -1,17 +1,31 @@
 #!/usr/bin/env node
 /**
- * 将仓库根 package.json 的版本号同步到需要保持一致的发布包（如 Electron 桌面端），
- * 避免 `release-it` 仅升级根版本导致打包出的桌面安装包仍显示旧版本号。
+ * 将仓库根 package.json 的版本号同步到所有公开子包与桌面端包，
+ * 保证锁步发包时各包版本号与依赖范围一致。
  *
  * 用法：
  *   node scripts/release/sync-version.mjs          # 使用根 package.json 的 version
- *   node scripts/release/sync-version.mjs 0.2.0    # 显式指定目标版本
+ *   node scripts/release/sync-version.mjs 0.3.0    # 显式指定目标版本
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { root } from '../lib/workspaces.mjs'
 
-const TARGETS = ['apps/electron/package.json']
+const TARGETS = [
+  'apps/server/package.json',
+  'apps/worker/package.json',
+  'apps/web/package.json',
+  'apps/electron/package.json',
+  'packages/shared/package.json',
+  'packages/plugin-sdk/package.json',
+  'packages/mcp-kit/package.json',
+  'packages/core/package.json',
+  'packages/ui/package.json',
+  'mcps/files/package.json',
+  'mcps/git/package.json',
+  'mcps/shell/package.json',
+  'plugins/policy-guard/package.json'
+]
 
 const rootPkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 const version = process.argv[2]?.trim() || rootPkg.version
@@ -26,6 +40,6 @@ for (const rel of TARGETS) {
   const pkg = JSON.parse(readFileSync(file, 'utf8'))
   if (pkg.version === version) continue
   pkg.version = version
-  writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`, 'utf8')
+  writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`)
   console.log(`[sync-version] ${rel} -> ${version}`)
 }

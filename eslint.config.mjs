@@ -13,6 +13,7 @@ export default tseslint.config(
       '**/dist/**',
       '**/build/**',
       '**/out/**',
+      'apps/server/public/**',
       'apps/electron/resources/**',
       'apps/electron/release/**',
       '**/.tmp/**',
@@ -52,7 +53,7 @@ export default tseslint.config(
     }
   },
   {
-    files: ['apps/web/**/*.{ts,vue}'],
+    files: ['apps/web/**/*.{ts,vue}', 'packages/ui/**/*.{ts,vue}'],
     languageOptions: { globals: { ...globals.browser } }
   },
   {

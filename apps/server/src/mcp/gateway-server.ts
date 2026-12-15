@@ -1,6 +1,6 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import { VERSION } from '@iss-ai/mcp-center-shared'
+import { VERSION } from '@iss-ai/mcp-center-shared/node'
 import type { CenterRuntime, ToolView } from '@iss-ai/mcp-center-core'
 
 /**

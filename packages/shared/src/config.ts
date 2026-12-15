@@ -2,13 +2,7 @@ import type { ApiKeyRecord } from './api-key.js'
 import type { Endpoint } from './endpoint.js'
 import type { ServerEntry } from './registry.js'
 
-/**
- * v1: 顶层 `policy`
- * v2: 插件配置迁到 `plugins` 映射
- * v3: 增加 `servers` 上游注册表；mcp-center 从「单个执行端」变成「注册发现网关」
- * v4: 增加 `endpoints` 出口；内置执行器从单个 `local` 拆成按工具集命名的多个源，
- *     对外从「一个全量出口」变成「N 个源 × M 个出口」
- */
+/** 当前配置文件架构版本。 */
 export const CONFIG_VERSION = 4
 
 /**

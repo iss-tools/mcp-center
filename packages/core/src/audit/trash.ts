@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { resolveRealPath, resolveUserPath } from '@iss-ai/mcp-center-plugin-sdk'
-import { centerHome, isInside } from '@iss-ai/mcp-center-shared'
+import { centerHome, isInside } from '@iss-ai/mcp-center-shared/node'
 
 const DEFAULT_TRASH_RETENTION_DAYS = 14
 const DAY_MS = 24 * 60 * 60 * 1000

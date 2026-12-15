@@ -1,9 +1,27 @@
 {
   "name": "@iss-ai/mcp-center-worker",
-  "version": "0.1.0",
-  "private": true,
+  "version": "0.2.1",
+  "description": "Local & self-hosted relay worker for mcp-center",
+  "license": "MIT",
   "type": "module",
-  "main": "dist/index.js",
+  "publishConfig": {
+    "access": "public"
+  },
+  "main": "./dist/index.js",
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "bin": {
+    "mcp-center-worker": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.19"
+  },
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
@@ -19,8 +37,13 @@
     "tsx": "^4.19.2",
     "typescript": "^5.7.3"
   },
-  "description": "mcp-center 后台工作进程：按 channel 分房间的本地中继，把 HTTP JSON-RPC 转发给中心",
-  "bin": {
-    "mcp-center-worker": "dist/index.js"
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/iss-tools/mcp-center.git",
+    "directory": "apps/worker"
+  },
+  "homepage": "https://github.com/iss-tools/mcp-center#readme",
+  "bugs": {
+    "url": "https://github.com/iss-tools/mcp-center/issues"
   }
 }

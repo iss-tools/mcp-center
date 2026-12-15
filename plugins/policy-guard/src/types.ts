@@ -65,135 +65,119 @@ export interface PolicyConfig {
   enforceReadOnlyRoots: boolean
 }
 
-/** v1 形态：命令规则与 MCP 规则分开，另有一个笼统的档位。 */
-export interface LegacyCommandRule {
-  id?: string
-  pattern: string
-  decision?: PolicyDecision
-  note?: string
-  enabled?: boolean
-}
-
-export interface LegacyServerRule {
-  id?: string
-  serverId: string
-  tools?: string[]
-  decision?: PolicyDecision
-  note?: string
-  enabled?: boolean
-}
-
-export interface LegacyPolicyConfig {
-  enabled?: boolean
-  mode?: 'strict' | 'balanced' | 'relaxed'
-  commandRules?: LegacyCommandRule[]
-  serverRules?: LegacyServerRule[]
-  roots?: PathRoot[]
-  outsideRoots?: PolicyDecision
-  enforceReadOnlyRoots?: boolean
-}
-
-export const DEFAULT_COMMAND_RULES: LegacyCommandRule[] = [
+export const DEFAULT_RULES: PolicyRule[] = [
   {
     id: 'deny-destructive-rm',
-    pattern: String.raw`\brm\s+(-[a-z]*[rf][a-z]*\s+)+(\/\*?|~\/?|\$home\/?|\*)(\s|$)`,
-    decision: 'deny',
-    note: '递归删除根目录、家目录或通配符'
+    note: '递归删除根目录、家目录或通配符',
+    enabled: true,
+    match: { command: String.raw`\brm\s+(-[a-z]*[rf][a-z]*\s+)+(\/\*?|~\/?|\$home\/?|\*)(\s|$)` },
+    decision: 'deny'
   },
   {
     id: 'deny-privilege-escalation',
-    pattern: String.raw`(^|\s|&&|\|\|)(sudo|su|doas)\b`,
-    decision: 'deny',
-    note: '提权命令需要人工在终端执行'
+    note: '提权命令需要人工在终端执行',
+    enabled: true,
+    match: { command: String.raw`(^|\s|&&|\|\|)(sudo|su|doas)\b` },
+    decision: 'deny'
   },
   {
     id: 'deny-system-power',
-    pattern: String.raw`\b(shutdown|reboot|halt|poweroff|init\s+0)\b`,
-    decision: 'deny',
-    note: '关机/重启类命令'
+    note: '关机/重启类命令',
+    enabled: true,
+    match: { command: String.raw`\b(shutdown|reboot|halt|poweroff|init\s+0)\b` },
+    decision: 'deny'
   },
   {
     id: 'deny-disk-format',
-    pattern: String.raw`\b(mkfs|fdisk|diskutil\s+erase|format\s+[a-z]:|dd\s+.*of=/dev/)`,
-    decision: 'deny',
-    note: '磁盘格式化或裸设备写入'
+    note: '磁盘格式化或裸设备写入',
+    enabled: true,
+    match: { command: String.raw`\b(mkfs|fdisk|diskutil\s+erase|format\s+[a-z]:|dd\s+.*of=/dev/)` },
+    decision: 'deny'
   },
   {
     id: 'deny-remote-pipe-shell',
-    pattern: String.raw`\b(curl|wget)\b[^\n|]*\|\s*(ba|z|fi)?sh\b`,
-    decision: 'deny',
-    note: '远程脚本直接管道执行'
+    note: '远程脚本直接管道执行',
+    enabled: true,
+    match: { command: String.raw`\b(curl|wget)\b[^\n|]*\|\s*(ba|z|fi)?sh\b` },
+    decision: 'deny'
   },
   {
     id: 'deny-pipe-shell',
-    pattern: String.raw`\|\s*(ba|z|fi|da)?sh\b`,
-    decision: 'deny',
-    note: '禁止把任意命令输出管道给 Shell 执行'
+    note: '禁止把任意命令输出管道给 Shell 执行',
+    enabled: true,
+    match: { command: String.raw`\|\s*(ba|z|fi|da)?sh\b` },
+    decision: 'deny'
   },
   {
     id: 'deny-windows-force-delete',
-    pattern: String.raw`\b(del\s+/[sq]|rd\s+/s|rmdir\s+/s)\b`,
-    decision: 'deny',
-    note: 'Windows 递归强制删除'
+    note: 'Windows 递归强制删除',
+    enabled: true,
+    match: { command: String.raw`\b(del\s+/[sq]|rd\s+/s|rmdir\s+/s)\b` },
+    decision: 'deny'
   },
   {
     id: 'ask-shell-redirection',
-    pattern: String.raw`(^|[^>])>{1,2}\s*(\/|~\/|\$home)`,
-    decision: 'ask',
-    note: 'Shell 重定向写入系统或家目录路径'
+    note: 'Shell 重定向写入系统或家目录路径',
+    enabled: true,
+    match: { command: String.raw`(^|[^>])>{1,2}\s*(\/|~\/|\$home)` },
+    decision: 'ask'
   },
   {
     id: 'ask-git-push',
-    pattern: String.raw`\bgit\s+push\b`,
-    decision: 'ask',
-    note: '推送会改动远端仓库'
+    note: '推送会改动远端仓库',
+    enabled: true,
+    match: { command: String.raw`\bgit\s+push\b` },
+    decision: 'ask'
   },
   {
     id: 'ask-package-install',
-    pattern: String.raw`\b(npm|pnpm|yarn)\s+(install|add|remove|uninstall)\b`,
-    decision: 'ask',
-    note: '安装依赖可能执行第三方脚本'
+    note: '安装依赖可能执行第三方脚本',
+    enabled: true,
+    match: { command: String.raw`\b(npm|pnpm|yarn)\s+(install|add|remove|uninstall)\b` },
+    decision: 'ask'
   },
   {
     id: 'allow-readonly-shell',
-    pattern: String.raw`^(ls|pwd|cd|cat|head|tail|wc|tree|file|stat|du|df|which|whereis|whoami|date|uname|echo)\b`,
-    decision: 'allow',
-    note: '只读浏览类命令'
+    note: '只读浏览类命令',
+    enabled: true,
+    match: {
+      command: String.raw`^(ls|pwd|cd|cat|head|tail|wc|tree|file|stat|du|df|which|whereis|whoami|date|uname|echo)\b`
+    },
+    decision: 'allow'
   },
   {
     id: 'allow-search',
-    pattern: String.raw`^(grep|rg|find|fd|sed\s+-n|awk)\b`,
-    decision: 'allow',
-    note: '只读搜索类命令'
+    note: '只读搜索类命令',
+    enabled: true,
+    match: { command: String.raw`^(grep|rg|find|fd|sed\s+-n|awk)\b` },
+    decision: 'allow'
   },
   {
     id: 'allow-windows-readonly',
-    pattern: String.raw`^(dir|type|where|ver|cls|more|findstr|sort|fc|tree|tasklist|systeminfo|ipconfig|chcp|pushd)\b`,
-    decision: 'allow',
-    note: 'Windows 只读浏览类命令（cmd.exe）'
+    note: 'Windows 只读浏览类命令（cmd.exe）',
+    enabled: true,
+    match: {
+      command: String.raw`^(dir|type|where|ver|cls|more|findstr|sort|fc|tree|tasklist|systeminfo|ipconfig|chcp|pushd)\b`
+    },
+    decision: 'allow'
   },
   {
     id: 'allow-git-readonly',
-    pattern: String.raw`^git\s+(status|diff|log|show|branch|remote|rev-parse|ls-files|blame)\b`,
-    decision: 'allow',
-    note: 'Git 只读查询'
+    note: 'Git 只读查询',
+    enabled: true,
+    match: { command: String.raw`^git\s+(status|diff|log|show|branch|remote|rev-parse|ls-files|blame)\b` },
+    decision: 'allow'
   },
   {
     id: 'allow-runtime-version',
-    pattern: String.raw`^(?:(?:node|npm|pnpm|yarn|go|rustc|cargo|java)\s+(?:-v|--version)|python3?\s+(?:-V|--version))$`,
-    decision: 'allow',
-    note: '运行时版本查询'
+    note: '运行时版本查询',
+    enabled: true,
+    match: {
+      command: String.raw`^(?:(?:node|npm|pnpm|yarn|go|rustc|cargo|java)\s+(?:-v|--version)|python3?\s+(?:-V|--version))$`
+    },
+    decision: 'allow'
   }
 ]
-
-/** 默认规则表：与 v1 的命令规则一一对应，只是换成了统一的 match 形态。 */
-export const DEFAULT_RULES: PolicyRule[] = DEFAULT_COMMAND_RULES.map((rule, index) => ({
-  id: rule.id ?? `rule-${index + 1}`,
-  note: rule.note,
-  enabled: true,
-  match: { command: rule.pattern },
-  decision: rule.decision ?? 'ask'
-}))
 
 export function defaultPolicy(cwd: string): PolicyConfig {
   return {

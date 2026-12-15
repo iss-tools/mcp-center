@@ -2,13 +2,22 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import type { CommandRecord } from '@iss-ai/mcp-center-mcp-kit'
-import { centerHome } from '@iss-ai/mcp-center-shared'
+import { centerHome } from '@iss-ai/mcp-center-shared/node'
 
 const DEFAULT_RETENTION_DAYS = 30
 const DEFAULT_FLUSH_DELAY_MS = 500
 const DAY_MS = 24 * 60 * 60 * 1000
 const COMMAND_FILE_PATTERN = /^(\d{4}-\d{2}-\d{2})\.json$/
 const MAX_RECORDS_PER_DAY = 2_000
+
+/** 命令执行历史存储契约，供自定义持久化实现（如数据库/内存）注入。 */
+export interface CommandStore {
+  record: (entry: CommandRecord) => void
+  dates: () => string[]
+  list: (options?: { date?: string; limit?: number }) => CommandRecord[]
+  prune?: (retentionDays?: number) => number
+  flush?: () => void
+}
 
 export interface CommandHistoryStoreOptions {
   /** 异步防抖落盘间隔（ms），默认 500ms；传 0 表示每次同步立即落盘。 */
@@ -103,7 +112,7 @@ export function pruneExpiredCommands(
  * - 后台任务启动时写入，状态变更（完成/失败/退出码）时按 id 原地更新；
  * - 采用异步防抖批量落盘，退出前通过 `flush()` 刷盘。
  */
-export class CommandHistoryStore {
+export class CommandHistoryStore implements CommandStore {
   private readonly dir: string
   private readonly flushDelayMs: number
   private readonly cache = new Map<string, CommandRecord[]>()

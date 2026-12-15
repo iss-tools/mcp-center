@@ -10,7 +10,7 @@ const repoRoot = path.resolve(electronDir, '../..')
 const rootPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'))
 const rootVersion = typeof rootPkg.version === 'string' && rootPkg.version.trim() ? rootPkg.version.trim() : '0.0.0'
 
-const serverEntry = path.join(repoRoot, 'apps/server/dist/index.js')
+const serverEntry = path.join(repoRoot, 'apps/server/dist/cli.js')
 const workerEntry = path.join(repoRoot, 'apps/worker/dist/index.js')
 const webDist = path.join(repoRoot, 'apps/web/dist')
 const resourcesDir = path.join(electronDir, 'resources')

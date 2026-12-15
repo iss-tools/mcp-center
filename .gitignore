@@ -7,9 +7,11 @@ dist/
 build/
 !apps/electron/build/
 out/
+apps/server/public/
 apps/electron/resources/
 apps/electron/release/
 *.tsbuildinfo
+*.tgz
 
 # Turborepo & Archives
 .turbo/

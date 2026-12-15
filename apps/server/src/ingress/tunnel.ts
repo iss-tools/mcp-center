@@ -3,7 +3,7 @@ import dns from 'node:dns/promises'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { centerHome } from '@iss-ai/mcp-center-shared'
+import { centerHome } from '@iss-ai/mcp-center-shared/node'
 import { ensureCloudflared, type CloudflaredBinary } from './cloudflared.js'
 import { proxyFetch } from '../proxied-fetch.js'
 

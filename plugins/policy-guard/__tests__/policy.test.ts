@@ -3,11 +3,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
-  compileLegacyConfig,
   defaultPolicy,
   evaluatePolicy,
   explainPolicy,
-  isLegacyConfig,
   normalizePolicyConfig,
   policyGuardPlugin,
   type PolicyConfig,
@@ -370,7 +368,7 @@ describe('统一规则表', () => {
   })
 })
 
-describe('配置归一化与迁移', () => {
+describe('配置归一化', () => {
   it('没有任何条件的规则会被丢弃', () => {
     const normalized = normalizePolicyConfig(
       { ...defaultPolicy(tmp), rules: [{ id: 'empty', match: {}, decision: 'deny' }] as PolicyRule[] },
@@ -394,35 +392,6 @@ describe('配置归一化与迁移', () => {
     expect(normalized.rules[0]?.match.command).toBe('^custom$')
     expect(normalized.rules[0]?.match.mcp).toBeUndefined()
     expect(normalized.rules[0]?.match.tool).toEqual(['ok'])
-  })
-
-  it('v1 的命令规则与 MCP 规则编译进同一张表', () => {
-    const legacy = {
-      mode: 'relaxed',
-      commandRules: [{ id: 'c1', pattern: '^git status', decision: 'allow' }],
-      serverRules: [{ id: 's1', serverId: 'b-files', tools: ['delete_*'], decision: 'deny' }]
-    }
-    expect(isLegacyConfig(legacy)).toBe(true)
-
-    const compiled = compileLegacyConfig(legacy)
-    expect(compiled.rules).toHaveLength(2)
-    expect(compiled.rules?.[0]?.match).toEqual({ command: '^git status' })
-    expect(compiled.rules?.[1]?.match).toEqual({ mcp: ['b-files'], tool: ['delete_*'] })
-    // 宽松档位只影响「未命中怎么办」。
-    expect(compiled.defaultDecision).toBe('allow')
-  })
-
-  it('插件归一化入口会把 v1 补丁编译进 v2', () => {
-    const fallback = defaultPolicy(tmp)
-    const normalized = policyGuardPlugin.config?.normalize(
-      { mode: 'relaxed', commandRules: [{ id: 'c1', pattern: '^x', decision: 'allow' }] },
-      fallback,
-      { workspace: tmp }
-    )
-    expect(normalized?.rules.some((rule) => rule.match.command === '^x')).toBe(true)
-    expect(normalized?.defaultDecision).toBe('allow')
-    // v1 里没提交的字段沿用 fallback，不会被默认值重置。
-    expect(normalized?.roots).toEqual(fallback.roots)
   })
 
   it('提交空 roots 表示删光授权目录，不会被默认工作区根顶回来', () => {
@@ -453,10 +422,5 @@ describe('配置归一化与迁移', () => {
   it('明确提交空 rules 数组时允许清空规则表', () => {
     const normalized = normalizePolicyConfig({ ...defaultPolicy(tmp), rules: [] }, tmp)
     expect(normalized.rules).toEqual([])
-  })
-
-  it('v2 配置不会被误判为旧配置', () => {
-    expect(isLegacyConfig({ version: 2, rules: [] })).toBe(false)
-    expect(isLegacyConfig(defaultPolicy(tmp))).toBe(false)
   })
 })

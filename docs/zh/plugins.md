@@ -136,4 +136,4 @@ export const toolBlacklist: CenterPlugin<Config> = {
 }
 ```
 
-随后只需在 `apps/server/src/index.ts` 的 `new PluginHost([policyGuardPlugin, toolBlacklist])` 中注册即可生效，核心代码与控制台无需修改。
+随后只需在 `apps/server/src/app.ts` 的 `new PluginHost([policyGuardPlugin, toolBlacklist])` 中注册即可生效，核心代码与控制台无需修改。

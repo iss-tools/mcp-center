@@ -21,7 +21,7 @@ describe('electron server-manager', () => {
       resourcesPath: '/ignored'
     })
 
-    expect(paths.serverEntry).toBe(path.join('/repo/apps', 'server', 'dist', 'index.js'))
+    expect(paths.serverEntry).toBe(path.join('/repo/apps', 'server', 'dist', 'cli.js'))
     expect(paths.workerEntry).toBe(path.join('/repo/apps', 'worker', 'dist', 'index.js'))
     expect(paths.webDist).toBe(path.join('/repo/apps', 'web', 'dist'))
   })

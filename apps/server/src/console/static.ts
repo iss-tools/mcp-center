@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import type http from 'node:http'
 import path from 'node:path'
-import { isInside } from '@iss-ai/mcp-center-shared'
+import { isInside } from '@iss-ai/mcp-center-shared/node'
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -23,6 +23,8 @@ export function uiDistDir(): string | null {
   }
   const candidates = [
     process.env.MCP_CENTER_UI_DIST,
+    // 发布包自带的静态资源：@iss-ai/mcp-center/dist/console/static.js -> @iss-ai/mcp-center/public
+    path.resolve(import.meta.dirname, '../../public'),
     // apps/server/dist/console/static.js -> apps/web/dist
     path.resolve(import.meta.dirname, '../../../web/dist'),
     // 从仓库根目录用 tsx 直接跑源码时（apps/server/src/console）

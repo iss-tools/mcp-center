@@ -1,6 +1,6 @@
 {
   "name": "@iss-ai/mcp-center-web",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,21 +10,16 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@iss-ai/mcp-center-shared": "workspace:*",
-    "class-variance-authority": "^0.7.1",
-    "clsx": "^2.1.1",
+    "@iss-ai/mcp-center-ui": "workspace:*",
     "lucide-vue-next": "^0.468.0",
-    "reka-ui": "^2.0.0",
-    "tailwind-merge": "^2.6.0",
     "vue": "^3.5.13"
   },
   "devDependencies": {
     "@unocss/reset": "^66.14.0",
     "@vitejs/plugin-vue": "^5.2.1",
     "typescript": "^5.7.3",
-    "unocss": "^66.14.0",
     "vite": "^6.0.5",
     "vue-tsc": "^2.2.0"
   },
-  "description": "mcp-center 控制台前端：Vue 3 + Vite + shadcn-vue + UnoCSS，只通过控制台 API/WS 访问中心"
+  "description": "mcp-center 独立控制台前端壳应用：直接消费 @iss-ai/mcp-center-ui，供本地服务与 Electron 加载"
 }

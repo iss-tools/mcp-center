@@ -89,4 +89,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD ["node", "-e", "import('node:http').then(({default:h})=>h.get({host:'127.0.0.1',port:process.env.MCP_CENTER_UI_PORT||8899,path:'/api/health'},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1)))"]
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["node", "apps/server/dist/index.js", "--no-stdio"]
+CMD ["node", "apps/server/dist/cli.js", "--no-stdio"]

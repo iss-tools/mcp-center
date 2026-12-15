@@ -1,7 +1,6 @@
 {
   "name": "@iss-ai/mcp-center-mcp-git",
-  "version": "0.1.0",
-  "private": true,
+  "version": "0.2.1",
   "description": "Git 工具集：状态、差异、提交详情、暂存恢复、分支储藏、提交与拉取推送，命令同样经过策略判定",
   "type": "module",
   "main": "dist/index.js",
@@ -13,7 +12,9 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -24,5 +25,21 @@
   },
   "devDependencies": {
     "typescript": "^5.7.3"
+  },
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20.19"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/iss-tools/mcp-center.git",
+    "directory": "mcps/git"
+  },
+  "homepage": "https://github.com/iss-tools/mcp-center#readme",
+  "bugs": {
+    "url": "https://github.com/iss-tools/mcp-center/issues"
   }
 }

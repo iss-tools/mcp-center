@@ -53,15 +53,9 @@ interface AppConfig {
 }
 ```
 
-### Migrations & Atomic Persistence
+### Normalization & Atomic Persistence
 
-- **Forward-only automatic migrations**:
-  - `v1` top-level `policy` → moved into `plugins['policy-guard']` (and rules compiled from v1 to v2);
-  - `v2` missing `servers` → backfills built-in sources;
-  - `v3` monolithic `local` built-in → split into `files` / `git` / `shell` / `center` while preserving enabled flags and timeouts;
-  - `v3` missing `endpoints` → backfills default `all` group;
-  - Legacy `~/.mcp-bridge/config.json` → one-time read-only migration on first startup;
-  - Legacy `*.trycloudflare.com` stored in `relayUrl` → moved to `ingress` while resetting `relayUrl` to local relay.
+- **Default backfill**: Missing `servers` or `endpoints` fall back to the assembled built-in sources and the default `all` group; ports, timeouts, channels, and plugin configs are clamped and normalized on load and save.
 - **Atomic writes**: Writes to a sibling `*.tmp` file and swaps via `fs.renameSync`. Corrupted JSON files are automatically backed up to `config.json.broken-<timestamp>` before falling back to defaults.
 
 ## 3. Registry & Discovery
@@ -121,7 +115,7 @@ disabled (enabled=false, not connected)
 ~/.mcp-center/
   config.json                     Main configuration (0600, atomic rename)
   runtime.json                    Active daemon metadata (removed on clean exit)
-  logs/audit-YYYY-MM-DD.json      Daily JSON audit logs (30-day automatic pruning)
+  logs/audit-YYYY-MM-DD.jsonl     Daily NDJSON audit logs (30-day automatic pruning)
   commands/YYYY-MM-DD.json        Daily JSON shell command history (30-day pruning)
   trash/                          Safe recycle bin for fs_delete
   bin/                            Auto-downloaded binaries (e.g. cloudflared)

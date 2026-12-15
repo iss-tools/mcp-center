@@ -6,15 +6,6 @@ function decisionPlugin(name: string, decision: 'allow' | 'ask' | 'deny'): Cente
     name,
     version: '1.0.0',
     description: name,
-    authorize: () => ({ decision, reason: name })
-  }
-}
-
-function gatewayPlugin(name: string, decision: 'allow' | 'ask' | 'deny'): CenterPlugin {
-  return {
-    name,
-    version: '1.0.0',
-    description: name,
     intercept: () => ({ decision, reason: name })
   }
 }
@@ -29,7 +20,6 @@ const call: CallContext = {
   cwd: '/tmp'
 }
 
-/** 内置执行器的调用：带 operation，才轮得到只实现 authorize 的旧插件。 */
 const localCall: CallContext = {
   ...call,
   serverId: 'shell',
@@ -47,7 +37,7 @@ describe('PluginHost', () => {
 
   it('多插件取最严格结论：deny > ask > allow', async () => {
     const host = new PluginHost([decisionPlugin('a', 'allow'), decisionPlugin('b', 'ask'), decisionPlugin('c', 'deny')])
-    const result = await host.evaluate(localCall, {})
+    const result = await host.intercept(localCall, {})
     expect(result.decision).toBe('deny')
     expect(result.reason).toBe('c')
   })
@@ -57,31 +47,18 @@ describe('PluginHost', () => {
       name: 'broken',
       version: '1.0.0',
       description: 'broken',
-      authorize: () => {
+      intercept: () => {
         throw new Error('适配器超时')
       }
     }
-    const result = await new PluginHost([broken]).evaluate(localCall, {})
+    const result = await new PluginHost([broken]).intercept(localCall, {})
     expect(result.decision).toBe('deny')
     expect(result.reason).toContain('适配器超时')
   })
 
   it('没有插件参与判定时默认放行', async () => {
-    const result = await new PluginHost([]).evaluate(localCall, {})
+    const result = await new PluginHost([]).intercept(localCall, {})
     expect(result.decision).toBe('allow')
-  })
-
-  it('evaluate 与 intercept 是同一条路：只实现 intercept 的插件同样作用于内置调用', async () => {
-    const host = new PluginHost([gatewayPlugin('gateway', 'deny')])
-    expect((await host.evaluate(localCall, {})).decision).toBe('deny')
-    expect((await host.intercept(call, {})).decision).toBe('deny')
-  })
-
-  it('只实现旧 authorize 钩子的插件仍能参与，但只在有 operation 时', async () => {
-    const host = new PluginHost([decisionPlugin('legacy', 'deny')])
-    expect((await host.intercept(localCall, {})).decision).toBe('deny')
-    // 外部调用给不出 operation，旧钩子没有可判的东西，直接跳过。
-    expect((await host.intercept(call, {})).decision).toBe('allow')
   })
 
   it('网关级判定同样取最严格结论，且能看到上游与工具名', async () => {
@@ -96,7 +73,7 @@ describe('PluginHost', () => {
           return { decision: 'allow', reason: 'ok' }
         }
       },
-      gatewayPlugin('gateway', 'ask')
+      decisionPlugin('gateway', 'ask')
     ])
     expect((await host.intercept(call, {})).decision).toBe('ask')
     expect(seen).toEqual(['github/create_issue'])

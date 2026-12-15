@@ -136,4 +136,4 @@ export const toolBlacklist: CenterPlugin<Config> = {
 }
 ```
 
-Register it in `new PluginHost([policyGuardPlugin, toolBlacklist])` inside `apps/server/src/index.ts` — no core or console modifications required.
+Register it in `new PluginHost([policyGuardPlugin, toolBlacklist])` inside `apps/server/src/app.ts` — no core or console modifications required.

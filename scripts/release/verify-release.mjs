@@ -81,7 +81,7 @@ for (const dir of workspaceDirs()) {
   if (!pkg.version) fail(`${name} 缺少 version 字段`)
   else if (!SEMVER.test(pkg.version)) fail(`${name} 的 version「${pkg.version}」不是合法 semver`)
   else if (rootVersion && pkg.version !== rootVersion) {
-    if (resolve(dir) === electronDir) {
+    if (resolve(dir) === electronDir || pkg.private !== true) {
       fail(
         `${name} 版本（${pkg.version}）与根 package.json 版本（${rootVersion}）不一致，请先执行 pnpm run sync:version`
       )

@@ -53,15 +53,9 @@ interface AppConfig {
 }
 ```
 
-### 版本迁移与原子持久化
+### 归一化与原子持久化
 
-- **自动迁移（只前进不回退）**：
-  - `v1` 顶层 `policy` → 迁入 `plugins['policy-guard']`（插件内再将 v1 规则编译为 v2）；
-  - `v2` 缺失 `servers` → 补齐内置源；
-  - `v3` 单条 `local` 内置源 → 按装配拆分为 `files` / `git` / `shell` / `center` 并继承开关与超时；
-  - `v3` 缺失 `endpoints` → 补齐默认全量分组 `all`；
-  - 旧目录 `~/.mcp-bridge/config.json` → 首次启动只读迁移一次；
-  - 旧版 `*.trycloudflare.com` 写入 `relayUrl` → 自动迁回 `ingress` 并将 `relayUrl` 复位为本机中继。
+- **缺省补齐**：缺失 `servers` 或 `endpoints` 时自动回退到当前装配的默认内置源与全量分组 `all`；端口、超时、通道与插件配置均在加载与保存时执行边界归一化。
 - **原子写入**：先写同目录 `*.tmp` 文件再 `fs.renameSync` 覆盖，避免半截配置；文件解析损坏时自动备份为 `config.json.broken-<timestamp>` 后回退默认配置。
 
 ## 3. 注册表与发现层
@@ -121,7 +115,7 @@ disabled（enabled=false，不连接）
 ~/.mcp-center/
   config.json                     主配置（0600，原子覆盖）
   runtime.json                    活跃进程信息（退出时自动清理）
-  logs/audit-YYYY-MM-DD.json      按天归档的审计日志 JSON 数组（启动回填，自动清理 30 天前）
+  logs/audit-YYYY-MM-DD.jsonl     按天归档的审计日志 NDJSON（启动回填，自动清理 30 天前）
   commands/YYYY-MM-DD.json        按天归档的 Shell 命令执行记录（自动清理 30 天前）
   trash/                          fs_delete 安全回收站
   bin/                            自动下载的 cloudflared 等二进制

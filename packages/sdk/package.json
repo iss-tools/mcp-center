@@ -1,0 +1,54 @@
+{
+  "name": "@iss-ai/mcp-center-sdk",
+  "version": "0.2.1",
+  "description": "Full-capability extension and programmatic facade SDK for MCP Center (custom MCPs, plugins, stores, runtime control, and remote client)",
+  "license": "MIT",
+  "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "import": "./dist/client.js",
+      "default": "./dist/client.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@iss-ai/mcp-center": "workspace:*",
+    "@iss-ai/mcp-center-client": "workspace:*",
+    "@iss-ai/mcp-center-core": "workspace:*",
+    "@iss-ai/mcp-center-mcp-kit": "workspace:*",
+    "@iss-ai/mcp-center-plugin-policy-guard": "workspace:*",
+    "@iss-ai/mcp-center-plugin-sdk": "workspace:*",
+    "@iss-ai/mcp-center-shared": "workspace:*"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/iss-tools/mcp-center.git",
+    "directory": "packages/sdk"
+  },
+  "homepage": "https://github.com/iss-tools/mcp-center#readme",
+  "bugs": {
+    "url": "https://github.com/iss-tools/mcp-center/issues"
+  }
+}

@@ -3,7 +3,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { centerHome, isInside } from '@iss-ai/mcp-center-shared'
+import { centerHome, isInside } from '@iss-ai/mcp-center-shared/node'
 
 /**
  * cloudflared is distributed as a standalone binary, so we never need a package

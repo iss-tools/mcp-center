@@ -8,7 +8,7 @@ import {
 } from '@iss-ai/mcp-center-shared'
 import type { CallContext, ExplainResult, GuardContext, GuardResult, PluginHost } from '@iss-ai/mcp-center-plugin-sdk'
 import type { ApprovalQueue } from '../approvals/index.js'
-import type { AuditLogger } from '../audit/logger.js'
+import type { AuditStore } from '../audit/logger.js'
 
 export class PolicyError extends Error {
   constructor(
@@ -21,7 +21,7 @@ export class PolicyError extends Error {
 }
 
 export interface PipelineDeps {
-  logger: AuditLogger
+  logger: AuditStore
   approvals: ApprovalQueue
   config(): AppConfig
   host: PluginHost
@@ -56,7 +56,7 @@ export class Pipeline {
 
   /** 只看结论、不触发审批，供 `policy_check` 与试算接口使用。 */
   async evaluate(context: GuardContext | CallContext): Promise<GuardResult> {
-    return this.deps.host.evaluate(this.toCall(context), this.deps.config().plugins)
+    return this.deps.host.intercept(this.toCall(context), this.deps.config().plugins)
   }
 
   /** 试算：结论 + 命中规则 + 判定过程。 */

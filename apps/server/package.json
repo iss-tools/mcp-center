@@ -1,17 +1,36 @@
 {
-  "name": "@iss-ai/mcp-center-server",
-  "version": "0.1.0",
-  "private": true,
-  "description": "mcp-center 主进程：MCP 网关端点、控制台 API、隧道接入与 CLI",
+  "name": "@iss-ai/mcp-center",
+  "version": "0.2.1",
+  "description": "Self-hosted, local-first MCP gateway, hub, proxy & zero-trust policy guard CLI and embeddable server",
+  "license": "MIT",
   "type": "module",
-  "main": "dist/index.js",
+  "publishConfig": {
+    "access": "public"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
   "bin": {
-    "mcp-center": "dist/index.js"
+    "mcp-center": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "public",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.19"
   },
   "scripts": {
-    "dev": "tsx watch src/index.ts",
-    "start": "node dist/index.js",
-    "build": "tsc -p tsconfig.json",
+    "dev": "tsx watch src/cli.ts",
+    "start": "node dist/cli.js",
+    "build": "tsc -p tsconfig.json && node scripts/prepare-assets.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
@@ -23,6 +42,7 @@
     "@iss-ai/mcp-center-plugin-policy-guard": "workspace:*",
     "@iss-ai/mcp-center-plugin-sdk": "workspace:*",
     "@iss-ai/mcp-center-shared": "workspace:*",
+    "@iss-ai/mcp-center-worker": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.0.0",
     "undici": "^7.30.0",
     "ws": "^8.18.0"
@@ -32,5 +52,14 @@
     "@types/ws": "^8.5.13",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/iss-tools/mcp-center.git",
+    "directory": "apps/server"
+  },
+  "homepage": "https://github.com/iss-tools/mcp-center#readme",
+  "bugs": {
+    "url": "https://github.com/iss-tools/mcp-center/issues"
   }
 }

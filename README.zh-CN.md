@@ -53,7 +53,7 @@
 
 - **本地中继 + 一键公网入口**：内置轻量中继服务（`127.0.0.1:8787`），支持一键拉起 **Cloudflare 临时/命名隧道** 或自有反向代理域名，提供一键轮换凭证与暴露面提醒。
 - **在线工具调试器 &amp; 直调 HTTP API**：根据工具 `inputSchema` 自动渲染参数表单、展示原始 `CallToolResult`，并支持通过 `POST /api/tools/call` 无会话直接调用。
-- **现代控制台与跨平台桌面端**：Vue 3 + Tailwind CSS + Reka UI 构建，支持 **16 种界面语言**（100% 全量词条覆盖、按需懒加载语言分包、自动检测系统/浏览器语言）、**跟随系统 / 浅色 / 深色** 主题，并提供 macOS / Windows / Linux Electron 桌面安装包。
+- **现代控制台与跨平台桌面端**：Vue 3 + UnoCSS + Reka UI 构建（同步发布为可嵌入组件包 `@iss-ai/mcp-center-ui`），支持 **16 种界面语言**（100% 全量词条覆盖、按需懒加载语言分包、自动检测系统/浏览器语言）、**跟随系统 / 浅色 / 深色** 主题，并提供 macOS / Windows / Linux Electron 桌面安装包。
 
 ## 内置工具集一览
 
@@ -238,22 +238,32 @@ MCP Center 坚持 **本机/自托管数据主权** 与 **纵深防御** 设计�
 
 ## 包结构
 
-依赖方向严格单向：`shared → plugin-sdk → mcp-kit → core → apps/server`。`core` 不 import 任何具体插件或工具集，唯一装配点在 `apps/server/src/index.ts`。
+依赖方向严格单向：`shared → plugin-sdk → mcp-kit → core → apps/server`，同时 `packages/client` 与 `packages/ui` 仅依赖 `shared`（`ui → client → shared`）。`core` 不 import 任何具体插件或工具集，唯一装配点在 `apps/server/src/app.ts`。
+
+### 对外主入口（4 个）
+
+| 目录              | 包名                        | 职责                                                                                                                                       |
+| ----------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `apps/server`     | `@iss-ai/mcp-center`        | 主进程（CLI `mcp-center`）与编程库（`startMcpCenter`）：stdio MCP、HTTP 出口、中继客户端、控制台 API 与静态资源、隧道托管。                |
+| `packages/sdk`    | `@iss-ai/mcp-center-sdk`    | 最外层全能力扩展门面 SDK（`createMcpCenter`、自定义 MCP/插件/持久化 Store 扩展、进程内全量领域操作，以及 `/client` 子入口）。              |
+| `packages/ui`     | `@iss-ai/mcp-center-ui`     | 自包含的可嵌入 Vue 3 + UnoCSS + Reka UI 控制台组件库（`McpConsole`、`McpCenterProvider`，16 种懒加载语言、自定义适配器、浅/深/系统主题）。 |
+| `packages/client` | `@iss-ai/mcp-center-client` | 轻量跨端（浏览器/Node）HTTP/WS 客户端，覆盖控制面 `/api/*`、`/ws` 实时流与开放 API `/api/v1/*`，仅依赖 `shared`。                          |
+
+### 内部与高级扩展模块（11 个）
 
 | 目录                   | 包名                                     | 职责                                                                                                                                                                                                                                                                         |
 | ---------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/server`          | `@iss-ai/mcp-center-server`              | 主进程（CLI `mcp-center`）：stdio MCP、HTTP 出口、中继客户端、控制台 API 与静态资源、隧道托管与装配点。                                                                                                                                                                      |
-| `apps/web`             | `@iss-ai/mcp-center-web`                 | Vue 3 + Vite + Tailwind CSS + Reka UI 控制台（16 种按需懒加载语言、跟随系统/浅色/深色主题）。                                                                                                                                                                                |
-| `apps/worker`          | `@iss-ai/mcp-center-worker`              | 轻量中继服务：按 `channel` 分房间维护出站 WebSocket 并转发 HTTP JSON-RPC。                                                                                                                                                                                                   |
-| `apps/electron`        | `@iss-ai/mcp-center-electron`            | 跨平台 Electron 桌面端壳，托管本地服务与中继进程，提供原生目录选择与多平台打包。                                                                                                                                                                                             |
-| `packages/shared`      | `@iss-ai/mcp-center-shared`              | 纯类型、常量与纯函数（配置 / 出口 / 注册项 / 策略 / 工具名 / 路径），零运行时依赖。                                                                                                                                                                                          |
+| `packages/shared`      | `@iss-ai/mcp-center-shared`              | 纯类型、控制面 DTO、常量与纯函数（配置 / 出口 / 注册项 / 策略 / 工具名 / 路径）；Node.js 辅助函数隔离在 `@iss-ai/mcp-center-shared/node`。                                                                                                                                   |
 | `packages/plugin-sdk`  | `@iss-ai/mcp-center-plugin-sdk`          | 插件契约：`CenterPlugin`、`PluginHost`、`CallContext` / `GuardContext`。                                                                                                                                                                                                     |
 | `packages/mcp-kit`     | `@iss-ai/mcp-center-mcp-kit`             | 工具集脚手架：`McpPackage` 契约、`adaptToolMap` 适配、统一注册包装、授权与路径解析。                                                                                                                                                                                         |
-| `packages/core`        | `@iss-ai/mcp-center-core`                | 核心引擎：注册表、发现层、网关、出口视图、策略管线、审批队列、审计与命令历史、配置 v4 迁移、诊断工具。                                                                                                                                                                       |
+| `packages/core`        | `@iss-ai/mcp-center-core`                | 核心引擎：注册表、发现层、网关、出口视图、策略管线、审批队列、审计与命令历史、可插拔 `ConfigStore`、配置 v4 迁移、诊断工具。                                                                                                                                                 |
 | `mcps/files`           | `@iss-ai/mcp-center-mcp-files`           | 文件工具集（13 个工具）：`fs_list`、`fs_tree`、`fs_stat`、`fs_find`、`fs_search`、`fs_read`、`fs_write`、`fs_append`、`fs_edit`、`fs_mkdir`、`fs_move`、`fs_copy`、`fs_delete`。                                                                                             |
 | `mcps/git`             | `@iss-ai/mcp-center-mcp-git`             | Git 工具集（18 个工具）：`git_status`、`git_diff`、`git_log`、`git_show`、`git_blame`、`git_remote`、`git_branch`、`git_branch_delete`、`git_add`、`git_restore`、`git_reset`、`git_checkout`、`git_merge`、`git_stash`、`git_commit`、`git_fetch`、`git_pull`、`git_push`。 |
 | `mcps/shell`           | `@iss-ai/mcp-center-mcp-shell`           | 命令工具集（6 个工具）：`sh_which`、`sh_run`、`sh_job_list`、`sh_job_output`、`sh_job_wait`、`sh_job_kill`。                                                                                                                                                                 |
 | `plugins/policy-guard` | `@iss-ai/mcp-center-plugin-policy-guard` | 权限插件：目录边界、命令正则、按 MCP / 工具规则及可解释试算。                                                                                                                                                                                                                |
+| `apps/worker`          | `@iss-ai/mcp-center-worker`              | 轻量中继服务：按 `channel` 分房间维护出站 WebSocket 并转发 HTTP JSON-RPC。                                                                                                                                                                                                   |
+| `apps/web`             | `@iss-ai/mcp-center-web`                 | 私有独立 Vite 壳，消费 `@iss-ai/mcp-center-ui` 产出供 server / Electron 托管的静态控制台资源。                                                                                                                                                                               |
+| `apps/electron`        | `@iss-ai/mcp-center-electron`            | 私有跨平台 Electron 桌面端壳，托管本地服务与中继进程，提供原生目录选择与多平台打包。                                                                                                                                                                                         |
 
 ## 常用命令
 
@@ -261,7 +271,7 @@ MCP Center 坚持 **本机/自托管数据主权** 与 **纵深防御** 设计�
 | ----------------------------------------------- | ------------------------------------------------------------- |
 | `pnpm run dev`                                  | 同时启动本地中继 + 中心服务 + Vite 开发控制台                 |
 | `pnpm run dev:electron`                         | 开发模式启动 Electron 桌面端                                  |
-| `pnpm run build`                                | 按依赖拓扑顺序构建全部 12 个工作区包                          |
+| `pnpm run build`                                | 按依赖拓扑顺序构建全部 15 个工作区包                          |
 | `pnpm run build:electron`                       | 全量构建并生成 Electron 打包资源                              |
 | `pnpm run dist:mac` / `dist:win` / `dist:linux` | 打包 macOS / Windows / Linux 桌面安装包                       |
 | `pnpm run check`                                | 发布闸门：Prettier 检查 + ESLint + 构建 + 类型检查 + 单元测试 |
@@ -273,7 +283,7 @@ MCP Center 坚持 **本机/自托管数据主权** 与 **纵深防御** 设计�
 
 | 文档                                               | 内容                                                                       |
 | -------------------------------------------------- | -------------------------------------------------------------------------- |
-| [架构与扩展指南](docs/zh/architecture.md)          | 分层架构、12 个包职责边界、核心设计决策与扩展点                            |
+| [架构与扩展指南](docs/zh/architecture.md)          | 分层架构、15 个包职责边界、核心设计决策与扩展点                            |
 | [系统设计](docs/zh/system-design.md)               | 运行模型、配置 v4 结构、发现层、出口与分组、网关管线、传输、桌面端与持久化 |
 | [控制台 HTTP &amp; WS API](docs/zh/control-api.md) | 完整的本机控制台 REST 接口与 `/ws` 实时事件参考                            |
 | [插件与权限策略](docs/zh/plugins.md)               | `CenterPlugin` 契约、`policy-guard` v2 规则与审批机制、自定义插件指南      |

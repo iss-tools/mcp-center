@@ -3,24 +3,30 @@
 MCP Center is a **local-first MCP registry, aggregator gateway, and policy guard**. Its architecture is built around four strict boundaries:
 
 1. **MCP servers are data, not hardcoded branches**: Whether built-in (`files`, `git`, `shell`, `center`) or external (`stdio`, `http`, `sse`), every MCP enters the system as a registry entry whose capabilities are discovered dynamically via `tools/list`.
-2. **The core knows contracts, not implementations**: `packages/core` depends only on the `CenterPlugin` and `McpPackage` contracts; the sole assembly point is `apps/server/src/index.ts`.
+2. **The core knows contracts, not implementations**: `packages/core` depends only on the `CenterPlugin` and `McpPackage` contracts; the sole assembly point is `apps/server/src/app.ts`.
 3. **Sources (Servers) and Exits (Endpoints) are decoupled**: Servers define _where tools come from_; Endpoints define _what is exposed_. Every MCP derives its own `/mcp/<id>` endpoint automatically, and users can create Groups to bundle multiple MCPs.
 4. **Directories define roles**: `apps/` holds runnable processes, `packages/` holds core libraries, `mcps/` holds built-in toolsets, and `plugins/` holds policy plugins.
 
-## Workspace Structure (12 Packages)
+## Workspace Structure (15 Packages)
+
+- **External Primary Entrypoints (4)**: `@iss-ai/mcp-center` (`apps/server`), `@iss-ai/mcp-center-sdk` (`packages/sdk`), `@iss-ai/mcp-center-ui` (`packages/ui`), `@iss-ai/mcp-center-client` (`packages/client`)
+- **Internal / Advanced Modules (11)**: `packages/shared`, `packages/plugin-sdk`, `packages/mcp-kit`, `packages/core`, `mcps/files`, `mcps/git`, `mcps/shell`, `plugins/policy-guard`, `apps/worker`, `apps/web` (private), `apps/electron` (private)
 
 ```text
 apps/                   Runnable applications
-├── server/             Main process: stdio MCP + HTTP exits + Console API + Tunnel manager (bin: mcp-center)
-├── web/                Vue 3 + Vite + Tailwind CSS + Reka UI console (static bundle)
+├── server/             Main process & library (@iss-ai/mcp-center): stdio MCP + HTTP exits + Console API + Tunnel manager (bin: mcp-center)
+├── web/                Private standalone Vite shell consuming @iss-ai/mcp-center-ui (static bundle)
 ├── worker/             Lightweight relay: channel-keyed outbound WebSocket rooms forwarding JSON-RPC
 └── electron/           Electron desktop shell: managed local services, native dialogs & installers
 
-packages/               Core libraries (not launched directly)
-├── shared/             Pure TypeScript types, constants, and helpers (zero runtime dependencies)
+packages/               Core, SDK, Client & UI libraries (not launched directly)
+├── shared/             Pure TypeScript types, control DTOs, constants, and helpers (Node.js helpers isolated under @iss-ai/mcp-center-shared/node)
 ├── plugin-sdk/         Plugin contract: CenterPlugin / PluginHost / CallContext / GuardContext
 ├── mcp-kit/            Toolset scaffolding: McpPackage, adaptToolMap adapter, unified registration, guard & path helpers
-└── core/               Core engine: registry, discovery, gateway, endpoints, pipeline, approvals, audit, migration
+├── core/               Core engine: registry, discovery, gateway, endpoints, pipeline, approvals, audit, ConfigStore, migration
+├── client/             Lightweight browser/Node.js HTTP & WebSocket client (@iss-ai/mcp-center-client, depends only on shared)
+├── sdk/                Outermost full-capability extension facade (@iss-ai/mcp-center-sdk): embedded runtime, custom MCPs/plugins/stores & /client forwarding
+└── ui/                 Self-contained embeddable Vue 3 + UnoCSS + Reka UI console library (@iss-ai/mcp-center-ui)
 
 mcps/                   Built-in toolsets (assembled as builtin MCPs in apps/server)
 ├── files/              fs_list / fs_tree / fs_stat / fs_find / fs_search / fs_read / fs_write / fs_append / fs_edit / fs_mkdir / fs_move / fs_copy / fs_delete
@@ -42,9 +48,10 @@ flowchart TB
   Core["packages/core<br/>Registry · Discovery · Gateway · Endpoint · Pipeline · Approvals · Audit"]
   Kit["packages/mcp-kit<br/>McpPackage / Registrar"]
   Sdk["packages/plugin-sdk<br/>CenterPlugin / PluginHost"]
+  Client["packages/client<br/>Control &amp; Open API HTTP/WS Client"]
   Mcps["mcps/files · git · shell"]
   Plugin["plugins/policy-guard"]
-  Shared["packages/shared<br/>Pure Types &amp; Helpers (zero runtime deps)"]
+  Shared["packages/shared<br/>Pure Types &amp; Helpers (+ /node subpath)"]
 
   Electron -.Manages.-> Server & Worker
   Web -.HTTP / WS.-> Server
@@ -52,47 +59,54 @@ flowchart TB
   Server --> Core & Kit & Mcps & Plugin
   Core --> Kit & Sdk
   Plugin --> Sdk
+  Client --> Shared
   Kit & Sdk & Core & Server & Worker & Web --> Shared
 ```
 
-Dependencies flow strictly in one direction: `shared → plugin-sdk → mcp-kit → core → apps/server`. Neither `apps/web` nor `apps/electron` imports any backend runtime code.
+Dependencies flow strictly in one direction: `shared → plugin-sdk → mcp-kit → core → apps/server`, while `packages/client` and `packages/ui` depend only on `shared` (`ui → client → shared`). Neither `apps/web` nor `apps/electron` imports any backend runtime code.
 
 ## Package Responsibilities
 
-| Package                | Responsibilities                                                                                                                         | Explicitly Out of Scope                                           |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| `packages/shared`      | Config v4 types, endpoints, registry, catalog, policy, status, tool-name splitting, path helpers                                         | No I/O, no runtime awareness                                      |
-| `packages/plugin-sdk`  | `CenterPlugin` contract, `PluginHost` (defaults, normalization, strictest-wins merge, fault isolation)                                   | No concrete security rules                                        |
-| `packages/mcp-kit`     | `McpPackage` contract, `adaptToolMap` adapter, unified registration wrapper (guard + audit + timing + error normalization), path helpers | No concrete domain tools                                          |
-| `packages/core`        | Registry, discovery & hot reload, gateway, endpoint views, approval queue, audit & command history, v4 migration, `center` diagnostics   | No HTTP/port listening, no UI awareness, no concrete plugins/mcps |
-| `mcps/*`               | Pure domain functions, Zod schemas, and `toolMap` exports (`zod`-only dependency)                                                        | No `mcp-kit` / `core` / MCP SDK imports, no policy logic          |
-| `plugins/policy-guard` | Directory boundaries, command regexes, MCP/tool rules, and `explain` simulation                                                          | No dependency on `core` or `server`                               |
-| `apps/server`          | stdio / Streamable HTTP / Relay transports, Console API & static UI hosting, Cloudflare tunnels, sole assembly point                     | No business policy rules                                          |
-| `apps/worker`          | Channel room management, `POST /mcp` JSON-RPC forwarding, health check                                                                   | No tool inspection, no result caching                             |
-| `apps/web`             | 16-language web console, theme switcher, forms, real-time status & approvals                                                             | No backend source imports                                         |
-| `apps/electron`        | Desktop window, lifecycle management, bundled server/worker hosting, native directory picker                                             | No protocol or policy logic                                       |
+| Package                | Responsibilities                                                                                                                          | Explicitly Out of Scope                                           |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `packages/shared`      | Config v4 types, console DTOs, endpoints, registry, catalog, policy, status, tool-name splitting, plus `/node` subpath for Node helpers   | No runtime awareness; root entry is 100% browser-safe             |
+| `packages/plugin-sdk`  | `CenterPlugin` contract, `PluginHost` (defaults, normalization, strictest-wins merge, fault isolation)                                    | No concrete security rules                                        |
+| `packages/mcp-kit`     | `McpPackage` contract, `adaptToolMap` adapter, unified registration wrapper (guard + audit + timing + error normalization), path helpers  | No concrete domain tools                                          |
+| `packages/core`        | Registry, discovery & hot reload, gateway, endpoint views, approval queue, audit & command history, v4 migration, `center` diagnostics    | No HTTP/port listening, no UI awareness, no concrete plugins/mcps |
+| `mcps/*`               | Pure domain functions, Zod schemas, and `toolMap` exports (`zod`-only dependency)                                                         | No `mcp-kit` / `core` / MCP SDK imports, no policy logic          |
+| `plugins/policy-guard` | Directory boundaries, command regexes, MCP/tool rules, and `explain` simulation                                                           | No dependency on `core` or `server`                               |
+| `apps/server`          | stdio / Streamable HTTP / Relay transports, Console API & static UI hosting, Cloudflare tunnels, sole assembly point                      | No business policy rules                                          |
+| `apps/worker`          | Channel room management, `POST /mcp` JSON-RPC forwarding, health check                                                                    | No tool inspection, no result caching                             |
+| `packages/client`      | Lightweight browser/Node.js Control API, WebSocket realtime, and Open API `/api/v1` client                                                | No Node-only APIs, no UI framework dependencies                   |
+| `packages/sdk`         | Outermost extension facade: `createMcpCenter` builder, custom MCP/plugin/store helpers, in-process domain APIs, plus `/client` forwarding | Not imported by `core`, `server`, or `ui` (outer extension layer) |
+| `packages/ui`          | Self-contained 16-language Vue 3 console library, theme switcher, custom i18n/storage/transport adapters, UnoCSS preset                   | No backend source imports, no `packages/sdk` dependency           |
+| `apps/web`             | Thin standalone Vite shell mounting `@iss-ai/mcp-center-ui` for static hosting                                                            | No backend source imports                                         |
+| `apps/electron`        | Desktop window, lifecycle management, bundled server/worker hosting, native directory picker                                              | No protocol or policy logic                                       |
 
 ## Key Source Layout
 
 ```text
 apps/server/src/
-  index.ts                   CLI parsing, assembly (plugins + mcps), config watch, graceful shutdown
+  index.ts                   Pure programmatic library exports (startMcpCenter, ConfigStore, types; zero side effects)
+  app.ts                     Sole assembly point (plugins + mcps), config watch, transports, graceful shutdown
+  cli.ts                     CLI argument parsing & process lifecycle (bin: mcp-center)
   mcp/gateway-server.ts      Low-level MCP Server serving live tools/list & tools/call views
   transports/stdio.ts        Desktop client stdio transport (single process, single endpoint)
   transports/http-exit.ts    /mcp/<id> Streamable HTTP exits and session pool
   transports/relay-client.ts Outbound WebSocket client, heartbeat, exponential backoff, hot notifications
   console/server.ts          127.0.0.1 console HTTP server, CORS, write header gate, /ws broadcast
   console/routes/            state / servers / endpoints / tools / policy / config / relay / ingress
-  console/static.ts          Serves built apps/web static assets
+  console/static.ts          Serves bundled public/ console static assets
   ingress/                   cloudflared auto-download & auth, quick/named tunnels, managed local relay
 
 apps/electron/src/
   main.ts                    Main process: managed services, BrowserWindow, IPC (directory picker / links)
   preload.ts                 Minimal secure bridge exposing window.mcpCenterDesktop
 
-apps/web/src/
-  App.vue                    Sidebar nav, global warning banners, approval popup stack, setup guide
-  views/                     Overview / Mcp / Groups / Tools / Plugin / Approvals / Logs / Settings / SystemSettings
+packages/ui/src/
+  McpConsole.vue             Full embeddable console shell (sidebar nav, banners, approval popup stack, setup guide)
+  McpCenterProvider.vue      Provider component configuring baseUrl, auth headers, i18n overrides & persistence adapters
+  views/                     Overview / Mcp / Groups / Tools / Api / Plugin / Approvals / Logs / Settings / SystemSettings
   composables/               useCenter (HTTP+WS state), useI18n (16 languages), useTheme (auto/light/dark)
   i18n/                      zh-CN.ts / en.ts / messages.ts (16 locale dictionaries)
 
@@ -130,7 +144,7 @@ Structure `mcps/<domain>/src/` into `types.ts`, `helpers.ts`, `actions.ts`, `sch
 
 ### 3. Adding a Policy Plugin (`CenterPlugin`)
 
-Implement `CenterPlugin` in `plugins/<name>/src/index.ts` and register it in `new PluginHost([...])` inside `apps/server/src/index.ts`. Config persistence, console summary display, and strictest-wins decision merging work automatically.
+Implement `CenterPlugin` in `plugins/<name>/src/index.ts` and register it in `new PluginHost([...])` inside `apps/server/src/app.ts`. Config persistence, console summary display, and strictest-wins decision merging work automatically.
 
 ### 4. Adding a Transport Protocol
 

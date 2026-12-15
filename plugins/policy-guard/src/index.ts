@@ -1,10 +1,8 @@
 export {
-  compileLegacyConfig,
   createPolicyGuardPlugin,
   evaluatePolicy,
   expandHome,
   explainPolicy,
-  isLegacyConfig,
   normalizePolicyConfig,
   policyGuardPlugin,
   resolveUserPath
