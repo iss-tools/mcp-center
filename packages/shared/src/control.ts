@@ -187,6 +187,7 @@ export interface CenterApiEndpoints {
   ingressTunnelStop: string
   ingressCustom: string
   ingressLocal: string
+  ingressTest: string
   logs: string
   commands: string
   servers: string
@@ -219,6 +220,7 @@ export const DEFAULT_API_ENDPOINTS: CenterApiEndpoints = {
   ingressTunnelStop: '/api/ingress/tunnel/stop',
   ingressCustom: '/api/ingress/custom',
   ingressLocal: '/api/ingress/local',
+  ingressTest: '/api/ingress/test',
   logs: '/api/logs',
   commands: '/api/commands',
   servers: '/api/servers',
@@ -296,6 +298,22 @@ export interface CenterOkResponse {
   [key: string]: unknown
 }
 
+export interface McpProbeInput {
+  /** `local` 测试本机 `/mcp/<id>`，`relay`（默认）测试当前公网或中继 MCP 地址。 */
+  mode?: 'local' | 'relay'
+  /** 可选出口 ID（不传则使用默认出口）。 */
+  endpointId?: string
+}
+
+export interface McpProbeResult {
+  ok: boolean
+  url: string
+  status?: number
+  durationMs: number
+  toolCount?: number
+  error?: string
+}
+
 /** 控制台全部 HTTP 操作接口。 */
 export interface CenterApi {
   readonly baseUrl: string
@@ -316,6 +334,7 @@ export interface CenterApi {
     useAsRelay: boolean
   ) => Promise<{ ok: boolean; origin: string; config: ConsoleAppConfig }>
   clearIngress: () => Promise<{ ok: boolean; config: ConsoleAppConfig }>
+  testMcpEndpoint: (input?: McpProbeInput) => Promise<McpProbeResult>
   clearLogs: () => Promise<CenterOkResponse>
   fetchCommands: (date?: string, limit?: number) => Promise<CommandHistoryPayload>
   getServers: () => Promise<{ servers: ConsoleServerEntry[] }>

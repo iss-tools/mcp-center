@@ -43,6 +43,8 @@ export {
   type LogEntry,
   type LogLevel,
   type McpCenterApiErrorOptions,
+  type McpProbeInput,
+  type McpProbeResult,
   type OpenApiClient,
   type OpenApiClientOptions,
   type Operation as PolicyOperation,

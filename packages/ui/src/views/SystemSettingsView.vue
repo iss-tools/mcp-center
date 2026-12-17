@@ -32,10 +32,44 @@ import {
   type ThemeMode
 } from '@/types'
 
+export type SystemSubTab = 'general' | 'workspace' | 'network'
+
+const props = withDefaults(
+  defineProps<{
+    subTab?: SystemSubTab
+  }>(),
+  {
+    subTab: 'general'
+  }
+)
+
+const emit = defineEmits<{
+  'update:subTab': [value: SystemSubTab]
+}>()
+
 const center = useCenter()
 const i18n = useI18n()
 const theme = useTheme()
 const { t } = i18n
+const activeSubTab = ref<SystemSubTab>(props.subTab)
+
+watch(
+  () => props.subTab,
+  (next) => {
+    if (next && next !== activeSubTab.value) activeSubTab.value = next
+  }
+)
+
+function selectSubTab(tab: SystemSubTab): void {
+  activeSubTab.value = tab
+  emit('update:subTab', tab)
+}
+
+const systemTabs = computed<{ key: SystemSubTab; label: string; icon: typeof Palette }[]>(() => [
+  { key: 'general', label: t('system.tab.general'), icon: Palette },
+  { key: 'workspace', label: t('system.tab.workspace'), icon: FolderLock },
+  { key: 'network', label: t('system.tab.network'), icon: Network }
+])
 const desktop = getDesktopBridge()
 const canPickDirectory = Boolean(desktop?.pickDirectory)
 const hasDesktopPrefs = Boolean(desktop?.getPrefs && desktop?.setPrefs)
@@ -343,8 +377,26 @@ async function save(): Promise<void> {
     <Card class="p-8 text-sm text-muted-foreground">{{ t('system.loading') }}</Card>
   </div>
 
-  <div v-else class="space-y-6">
-    <Card class="overflow-hidden">
+  <div v-else class="space-y-5">
+    <div class="inline-flex flex-wrap gap-1 rounded-lg border bg-card p-1">
+      <button
+        v-for="item in systemTabs"
+        :key="item.key"
+        type="button"
+        class="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors"
+        :class="
+          activeSubTab === item.key
+            ? 'bg-primary text-primary-foreground shadow-sm'
+            : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
+        "
+        @click="selectSubTab(item.key)"
+      >
+        <component :is="item.icon" class="h-3.5 w-3.5" />
+        {{ item.label }}
+      </button>
+    </div>
+
+    <Card v-if="activeSubTab === 'general'" class="overflow-hidden">
       <div class="flex items-start gap-3 border-b p-5">
         <div
           class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border bg-secondary/50 text-muted-foreground"
@@ -398,7 +450,7 @@ async function save(): Promise<void> {
       </div>
     </Card>
 
-    <Card v-if="hasDesktopPrefs && desktopPrefs" class="overflow-hidden">
+    <Card v-if="activeSubTab === 'general' && hasDesktopPrefs && desktopPrefs" class="overflow-hidden">
       <div class="flex items-start gap-3 border-b p-5">
         <div
           class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border bg-secondary/50 text-muted-foreground"
@@ -452,7 +504,7 @@ async function save(): Promise<void> {
       </div>
     </Card>
 
-    <Card class="overflow-hidden">
+    <Card v-if="activeSubTab === 'workspace'" class="overflow-hidden">
       <div class="flex flex-wrap items-center justify-between gap-3 border-b p-5">
         <div>
           <h2 class="text-sm font-semibold">{{ t('system.workspaceTitle', { count: draft.roots.length }) }}</h2>
@@ -540,7 +592,7 @@ async function save(): Promise<void> {
       </div>
     </Card>
 
-    <Card class="overflow-hidden">
+    <Card v-if="activeSubTab === 'network'" class="overflow-hidden">
       <div class="flex items-start gap-3 border-b p-5">
         <div
           class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border bg-secondary/50 text-muted-foreground"
@@ -590,7 +642,7 @@ async function save(): Promise<void> {
       </div>
     </Card>
 
-    <Card class="overflow-hidden">
+    <Card v-if="activeSubTab === 'network'" class="overflow-hidden">
       <div class="border-b p-5">
         <h2 class="text-sm font-semibold">{{ t('system.timeoutTitle') }}</h2>
         <p class="mt-1 text-xs text-muted-foreground">{{ t('system.timeoutDesc') }}</p>
@@ -680,7 +732,7 @@ async function save(): Promise<void> {
       </div>
     </Card>
 
-    <Card class="overflow-hidden">
+    <Card v-if="activeSubTab === 'network'" class="overflow-hidden">
       <div class="flex items-start gap-3 border-b p-5">
         <div
           class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border bg-secondary/50 text-muted-foreground"
@@ -714,7 +766,10 @@ async function save(): Promise<void> {
       {{ formError }}
     </p>
 
-    <div class="flex items-center justify-between rounded-xl border bg-card px-4 py-3">
+    <div
+      v-if="activeSubTab !== 'general'"
+      class="flex items-center justify-between rounded-xl border bg-card px-4 py-3"
+    >
       <p class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
         <Check class="h-3.5 w-3.5 text-emerald-600" />
         {{ t('system.saveHint') }}

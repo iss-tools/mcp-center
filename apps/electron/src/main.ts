@@ -504,7 +504,7 @@ function registerIpc(): void {
   })
   ipcMain.handle('desktop:open-approvals', (event) => {
     assertTrustedSender(event)
-    showMainWindow('approvals')
+    showMainWindow('security')
   })
   ipcMain.handle('desktop:dismiss-approval-popup', (event) => {
     assertTrustedSender(event)

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
-import { BookOpen, Boxes, Copy, Info, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-vue-next'
+import { Boxes, Info, Pencil, Plug, Plus, RefreshCw, Trash2 } from 'lucide-vue-next'
 import McpDetailModal from '@/components/mcp/McpDetailModal.vue'
 import McpFormModal from '@/components/mcp/McpFormModal.vue'
 import { Button } from '@/components/ui/button'
@@ -8,7 +8,6 @@ import { Card } from '@/components/ui/card'
 import Switch from '@/components/ui/switch/Switch.vue'
 import { useCenter } from '@/composables/useCenter'
 import { useI18n } from '@/composables/useI18n'
-import { addressesFor, relayBase, relayHint } from '@/lib/addresses'
 import { confirmDelete } from '@/lib/confirm'
 import { localizedServerDesc, localizedServerName } from '@/lib/i18n-entities'
 import {
@@ -26,7 +25,6 @@ const AccessGuide = defineAsyncComponent(() => import('@/components/AccessGuide.
 const center = useCenter()
 const { t } = useI18n()
 const servers = center.servers
-const status = computed(() => center.status.value ?? undefined)
 
 const readyCount = computed(() => servers.value.filter((item) => item.state?.status === 'ready').length)
 const enabledCount = computed(() => servers.value.filter((item) => isServerActive(item)).length)
@@ -39,26 +37,14 @@ function editable(entry: ServerEntry): boolean {
   return entry.transport !== 'builtin'
 }
 
-const relayPublic = computed(() => Boolean(relayBase(status.value)?.public))
-const relayHintText = computed(() => relayHint(status.value))
-
 const serverRows = computed(() =>
-  servers.value.map((entry) => {
-    const addrs = addressesFor(status.value, entry.id)
-    return {
-      entry,
-      active: isServerActive(entry),
-      source: serverSourceOf(t, entry),
-      tags: visibleTags(entry),
-      localUrl: addrs.local,
-      relayUrl: addrs.relay
-    }
-  })
+  servers.value.map((entry) => ({
+    entry,
+    active: isServerActive(entry),
+    source: serverSourceOf(t, entry),
+    tags: visibleTags(entry)
+  }))
 )
-
-async function copy(value: string, label: string): Promise<void> {
-  await center.copyText(value, label)
-}
 
 const notice = ref('')
 const busy = ref('')
@@ -109,6 +95,7 @@ async function remove(entry: ServerEntry): Promise<void> {
 const formOpen = ref(false)
 const editingEntry = ref<ServerEntry | undefined>(undefined)
 const guideOpen = ref(false)
+const guideEndpointId = ref('')
 const detailId = ref('')
 const detailOpen = ref(false)
 
@@ -129,6 +116,11 @@ function openEdit(entry: ServerEntry): void {
 function openDetail(entry: ServerEntry): void {
   detailId.value = entry.id
   detailOpen.value = true
+}
+
+function openConnect(entry: ServerEntry): void {
+  guideEndpointId.value = entry.id
+  guideOpen.value = true
 }
 
 onMounted(() => void center.refreshServers())
@@ -153,10 +145,6 @@ onMounted(() => void center.refreshServers())
           </div>
         </div>
         <div class="flex items-center gap-2">
-          <Button variant="outline" size="sm" @click="guideOpen = true">
-            <BookOpen class="h-3.5 w-3.5" />
-            {{ t('nav.guide') }}
-          </Button>
           <Button variant="outline" size="sm" @click="center.refreshServers()">
             <RefreshCw class="h-3.5 w-3.5" />
             {{ t('common.refresh') }}
@@ -174,9 +162,9 @@ onMounted(() => void center.refreshServers())
 
       <div v-else class="divide-y">
         <div
-          v-for="{ entry, active, source, tags, localUrl, relayUrl } in serverRows"
+          v-for="{ entry, active, source, tags } in serverRows"
           :key="entry.id"
-          class="grid gap-4 p-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start"
+          class="grid gap-4 p-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center"
         >
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2">
@@ -187,7 +175,9 @@ onMounted(() => void center.refreshServers())
               >
                 {{ serverTransportLabel(t, entry.transport) }}
               </span>
-              <span class="mono text-[10px] text-muted-foreground">{{ entry.id }}</span>
+              <code class="mono rounded bg-secondary/70 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                /mcp/{{ entry.id }}
+              </code>
               <span class="rounded-full border px-2 py-0.5 text-[10px]" :class="serverStatusTone(entry.state?.status)">
                 {{ serverStatusText(t, entry.state?.status) }}
               </span>
@@ -212,51 +202,6 @@ onMounted(() => void center.refreshServers())
                 >{{ tag }}</span
               >
             </div>
-
-            <div class="mt-3 max-w-2xl space-y-1.5">
-              <div class="flex items-center gap-1.5">
-                <span class="w-9 shrink-0 text-[10px] uppercase tracking-wide text-muted-foreground">{{
-                  t('common.local')
-                }}</span>
-                <code class="mono max-w-full truncate rounded bg-secondary/60 px-2 py-1 text-[11px]">
-                  {{ localUrl }}
-                </code>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  class="h-6 w-6 shrink-0 p-0 text-muted-foreground"
-                  :title="t('mcps.copyLocal')"
-                  @click="copy(localUrl, t('common.copiedLocalUrl'))"
-                >
-                  <Copy class="h-3 w-3" />
-                </Button>
-              </div>
-              <div v-if="relayUrl" class="flex items-center gap-1.5">
-                <span class="w-9 shrink-0 text-[10px] uppercase tracking-wide text-muted-foreground">
-                  {{ relayPublic ? t('common.public') : t('common.relay') }}
-                </span>
-                <code
-                  class="mono min-w-0 flex-1 truncate rounded bg-secondary/60 px-2 py-1 text-[11px]"
-                  :class="active ? '' : 'text-muted-foreground line-through'"
-                  :title="relayUrl"
-                >
-                  {{ relayUrl }}
-                </code>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  class="h-6 w-6 shrink-0 p-0 text-muted-foreground"
-                  :title="relayPublic ? t('mcps.copyPublic') : t('mcps.copyRelay')"
-                  :disabled="!active"
-                  @click="copy(relayUrl, t('common.copiedRelayUrl'))"
-                >
-                  <Copy class="h-3 w-3" />
-                </Button>
-              </div>
-              <p class="pl-[42px] text-[11px] text-muted-foreground">
-                {{ active ? (relayUrl ? t('mcps.anyUrlHint') : relayHintText) : t('mcps.disabledUrlHint') }}
-              </p>
-            </div>
           </div>
 
           <div class="flex flex-wrap items-center gap-2 lg:justify-end">
@@ -268,6 +213,10 @@ onMounted(() => void center.refreshServers())
               />
               <span>{{ active ? t('common.enabled') : t('common.disabled') }}</span>
             </label>
+            <Button variant="outline" size="sm" @click="openConnect(entry)">
+              <Plug class="h-3.5 w-3.5" />
+              {{ t('common.connect') }}
+            </Button>
             <Button variant="outline" size="sm" @click="openDetail(entry)">
               <Info class="h-3.5 w-3.5" />
               {{ t('common.detail') }}
@@ -318,6 +267,6 @@ onMounted(() => void center.refreshServers())
       @remove="remove"
     />
 
-    <AccessGuide v-if="guideOpen" :open="guideOpen" @close="guideOpen = false" />
+    <AccessGuide v-if="guideOpen" :open="guideOpen" :endpoint-id="guideEndpointId" @close="guideOpen = false" />
   </div>
 </template>

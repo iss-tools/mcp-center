@@ -10,6 +10,7 @@ import { IngressManager } from '../src/ingress/index.js'
 import type { LocalRelaySupervisor } from '../src/ingress/local-relay.js'
 import {
   attachTunnelCollector,
+  buildTunnelArgs,
   explainFailure,
   isValidTunnelHostname,
   isValidTunnelName,
@@ -78,6 +79,44 @@ describe('MCP_CENTER_HOME 路径一致性', () => {
       if (prev === undefined) delete process.env.MCP_CENTER_HOME
       else process.env.MCP_CENTER_HOME = prev
     }
+  })
+})
+
+describe('buildTunnelArgs 隔离默认 ~/.cloudflared/config.yml', () => {
+  it('quick 隧道显式传入 --config 空配置，防止继承本机命名隧道的 ingress 404 规则', () => {
+    const args = buildTunnelArgs({ origin: 'http://127.0.0.1:8787' }, undefined, 'http2', '/dev/null')
+    const cfgIdx = args.indexOf('--config')
+    expect(cfgIdx).toBeGreaterThan(-1)
+    expect(args[cfgIdx + 1]).toBe('/dev/null')
+    expect(args).toContain('--url')
+    expect(args).toContain('http://127.0.0.1:8787')
+    expect(args).toContain('http2')
+  })
+
+  it('named 隧道继续使用专属 tunnel.yml 与 run <tunnelName>', () => {
+    const args = buildTunnelArgs(
+      { origin: 'http://127.0.0.1:8787', hostname: 'mcp.example.com' },
+      {
+        origin: 'https://mcp.example.com',
+        tunnelName: 'mcp-center',
+        tunnelId: 'tid-1',
+        configPath: '/tmp/tunnel.yml',
+        credentialsPath: '/tmp/tid-1.json'
+      },
+      'quic'
+    )
+    expect(args).toEqual([
+      'tunnel',
+      '--config',
+      '/tmp/tunnel.yml',
+      '--no-autoupdate',
+      '--loglevel',
+      'info',
+      '--metrics',
+      '127.0.0.1:0',
+      'run',
+      'mcp-center'
+    ])
   })
 })
 

@@ -832,7 +832,29 @@ export const zhCN = {
   'api.docs.empty': '没有匹配的接口。',
   'api.docs.public': '公开',
   'api.docs.params': '路径 / 查询参数',
-  'api.docs.bodyExample': '请求体示例'
+  'api.docs.bodyExample': '请求体示例',
+  'nav.group.workspace': '工作台',
+  'nav.group.security': '安全与审计',
+  'nav.group.system': '集成与系统',
+  'nav.capabilities': 'MCP 与出口',
+  'nav.security': '安全与审批',
+  'nav.connect': '连接与 API',
+  'meta.capabilities.title': 'MCP 与出口',
+  'meta.capabilities.desc': '统一管理 MCP 服务、组合出口分组与在线工具调试。',
+  'meta.security.title': '安全与审批',
+  'meta.security.desc': '处理实时操作审批、配置安全策略规则并管理扩展插件。',
+  'meta.connect.title': '连接与 API',
+  'meta.connect.desc': '配置本地中继、Cloudflare 公网隧道与外部 OpenAPI 凭证。',
+  'security.tab.policy': '策略规则',
+  'security.savePolicy': '保存策略',
+  'system.tab.general': '通用与桌面',
+  'system.tab.workspace': '工作区与目录',
+  'system.tab.network': '网络与超时',
+  'common.connect': '接入',
+  'probe.test': '测试连通性',
+  'probe.testing': '测试中…',
+  'probe.ok': '连通正常 · {tools} 个工具 · {ms}ms',
+  'probe.fail': '连接失败：{error}（{ms}ms）'
 } as const
 
 export type MessageKey = keyof typeof zhCN

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Copy, Globe, Monitor, Terminal } from 'lucide-vue-next'
+import { Activity, CheckCircle2, Copy, Globe, Monitor, Terminal, XCircle } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Modal } from '@/components/ui/modal'
 import { Select, type SelectOption } from '@/components/ui/select'
 import { useCenter } from '@/composables/useCenter'
 import { useI18n } from '@/composables/useI18n'
 import { addressesFor, relayBase, relayState } from '@/lib/addresses'
+import type { McpProbeResult } from '@/lib/api'
 import { localizedServerName } from '@/lib/i18n-entities'
 
 const props = defineProps<{ open: boolean; endpointId?: string }>()
@@ -18,6 +19,26 @@ const { t } = useI18n()
 type Mode = 'stdio' | 'http' | 'web'
 const mode = ref<Mode>('stdio')
 const selected = ref('')
+const probing = ref(false)
+const probeResult = ref<McpProbeResult | null>(null)
+
+watch([selected, mode, () => props.open], () => {
+  probeResult.value = null
+})
+
+async function runProbe(target: 'local' | 'relay'): Promise<void> {
+  if (probing.value) return
+  probing.value = true
+  probeResult.value = null
+  try {
+    probeResult.value = await center.testMcpEndpoint({
+      mode: target,
+      endpointId: selected.value || undefined
+    })
+  } finally {
+    probing.value = false
+  }
+}
 
 const options = computed(() =>
   [...center.endpoints.value].sort((a, b) => {
@@ -218,11 +239,36 @@ const tabs = computed<{ key: Mode; label: string; hint: string; icon: typeof Mon
       <div class="rounded-lg border p-3">
         <div class="flex items-center justify-between gap-2">
           <p class="text-xs font-medium">{{ t('guide.http.selfCheck') }}</p>
-          <Button variant="ghost" size="sm" @click="center.copyText(curl, t('common.copiedCommand'))">
-            <Copy class="h-3.5 w-3.5" />
-            {{ t('common.copy') }}
-          </Button>
+          <div class="flex items-center gap-1">
+            <Button variant="outline" size="sm" :disabled="probing || !selected" @click="runProbe('local')">
+              <Activity class="h-3.5 w-3.5" :class="probing ? 'animate-pulse' : ''" />
+              {{ probing ? t('probe.testing') : t('probe.test') }}
+            </Button>
+            <Button variant="ghost" size="sm" @click="center.copyText(curl, t('common.copiedCommand'))">
+              <Copy class="h-3.5 w-3.5" />
+              {{ t('common.copy') }}
+            </Button>
+          </div>
         </div>
+        <p
+          v-if="probeResult"
+          class="mt-2 flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px]"
+          :class="
+            probeResult.ok
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+              : 'border-rose-200 bg-rose-50 text-rose-700'
+          "
+        >
+          <CheckCircle2 v-if="probeResult.ok" class="h-3.5 w-3.5 shrink-0" />
+          <XCircle v-else class="h-3.5 w-3.5 shrink-0" />
+          <span class="break-all">
+            {{
+              probeResult.ok
+                ? t('probe.ok', { tools: probeResult.toolCount ?? 0, ms: probeResult.durationMs })
+                : t('probe.fail', { error: probeResult.error ?? 'Unknown error', ms: probeResult.durationMs })
+            }}
+          </span>
+        </p>
         <pre class="mono mt-2 overflow-x-auto rounded bg-secondary/60 p-2.5 text-[10px] leading-relaxed">{{
           curl
         }}</pre>
@@ -247,19 +293,39 @@ const tabs = computed<{ key: Mode; label: string; hint: string; icon: typeof Mon
               {{ relay?.public ? t('guide.web.urlPublic') : t('guide.web.urlLocal') }}
             </p>
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            class="shrink-0"
-            @click="center.copyText(webUrl, t('common.copiedAddress'))"
-          >
-            <Copy class="h-3.5 w-3.5" />
-            {{ t('common.copy') }}
-          </Button>
+          <div class="flex shrink-0 items-center gap-1">
+            <Button variant="outline" size="sm" :disabled="probing" @click="runProbe('relay')">
+              <Activity class="h-3.5 w-3.5" :class="probing ? 'animate-pulse' : ''" />
+              {{ probing ? t('probe.testing') : t('probe.test') }}
+            </Button>
+            <Button variant="ghost" size="sm" @click="center.copyText(webUrl, t('common.copiedAddress'))">
+              <Copy class="h-3.5 w-3.5" />
+              {{ t('common.copy') }}
+            </Button>
+          </div>
         </div>
         <pre
           class="mono mt-2 overflow-x-auto whitespace-pre-wrap break-all rounded bg-secondary/60 p-2.5 text-[11px] leading-relaxed"
           >{{ webUrl }}</pre>
+        <p
+          v-if="probeResult"
+          class="mt-2 flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px]"
+          :class="
+            probeResult.ok
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+              : 'border-rose-200 bg-rose-50 text-rose-700'
+          "
+        >
+          <CheckCircle2 v-if="probeResult.ok" class="h-3.5 w-3.5 shrink-0" />
+          <XCircle v-else class="h-3.5 w-3.5 shrink-0" />
+          <span class="break-all">
+            {{
+              probeResult.ok
+                ? t('probe.ok', { tools: probeResult.toolCount ?? 0, ms: probeResult.durationMs })
+                : t('probe.fail', { error: probeResult.error ?? 'Unknown error', ms: probeResult.durationMs })
+            }}
+          </span>
+        </p>
       </div>
     </section>
 

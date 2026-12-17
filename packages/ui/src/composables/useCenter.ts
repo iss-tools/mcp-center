@@ -9,7 +9,9 @@ import {
   type CenterApi,
   type CenterApiOptions,
   type CenterRealtimeClient,
-  type CenterRealtimeEvent
+  type CenterRealtimeEvent,
+  type McpProbeInput,
+  type McpProbeResult
 } from '@/lib/api'
 import type {
   AppConfig,
@@ -435,6 +437,19 @@ export function createCenterClient(options: CenterClientOptions = {}) {
     })
   }
 
+  async function testMcpEndpoint(input?: McpProbeInput): Promise<McpProbeResult> {
+    try {
+      return await api.testMcpEndpoint(input)
+    } catch (cause) {
+      return {
+        ok: false,
+        url: '',
+        durationMs: 0,
+        error: cause instanceof Error ? cause.message : String(cause)
+      }
+    }
+  }
+
   async function clearLogs(): Promise<void> {
     const { t } = useI18n()
     try {
@@ -613,6 +628,7 @@ export function createCenterClient(options: CenterClientOptions = {}) {
     stopTunnel,
     saveCustomIngress,
     clearIngress,
+    testMcpEndpoint,
     clearLogs,
     fetchCommands,
     refreshServers,

@@ -64,7 +64,7 @@ const MAX_VISIBLE = 3
  */
 const suppressed = computed(() => {
   if (props.overlay) return false
-  if (props.activeTab === 'approvals') return true
+  if (props.activeTab === 'security') return true
   if (desktop && !windowFocused.value) return true
   return false
 })
@@ -323,7 +323,7 @@ watch(stackEl, (el) => {
 
           <div class="flex items-center justify-between gap-2 pt-0.5">
             <button
-              v-if="props.activeTab !== 'approvals'"
+              v-if="props.activeTab !== 'security'"
               type="button"
               class="inline-flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
               @click="emit('openApprovals')"

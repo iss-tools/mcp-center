@@ -881,5 +881,29 @@ export const tl: Record<MessageKey, string> = {
   'api.docs.empty': 'Walang tugmang endpoint.',
   'api.docs.public': 'Pampubliko',
   'api.docs.params': 'Mga Path / Query Parameter',
-  'api.docs.bodyExample': 'Halimbawa ng Request Body'
+  'api.docs.bodyExample': 'Halimbawa ng Request Body',
+  'nav.group.workspace': 'Workspace',
+  'nav.group.security': 'Seguridad at Audit',
+  'nav.group.system': 'Integrasyon at Sistema',
+  'nav.capabilities': 'MCP at Mga Endpoint',
+  'nav.security': 'Seguridad at Pag-apruba',
+  'nav.connect': 'Koneksyon at API',
+  'meta.capabilities.title': 'MCP at Mga Endpoint',
+  'meta.capabilities.desc':
+    'Pamahalaan ang mga MCP server, grupo ng endpoint, at live na pagsubok ng tool sa isang lugar.',
+  'meta.security.title': 'Seguridad at Pag-apruba',
+  'meta.security.desc':
+    'Pangasiwaan ang mga live na pag-apruba, i-configure ang mga patakaran, at pamahalaan ang mga plugin.',
+  'meta.connect.title': 'Koneksyon at API',
+  'meta.connect.desc': 'I-configure ang lokal na relay, Cloudflare Tunnel, at mga kredensyal ng OpenAPI.',
+  'security.tab.policy': 'Mga Patakaran',
+  'security.savePolicy': 'I-save ang patakaran',
+  'system.tab.general': 'Pangkalahatan at Desktop',
+  'system.tab.workspace': 'Workspace at Mga Folder',
+  'system.tab.network': 'Network at Mga Timeout',
+  'common.connect': 'Ikonekta',
+  'probe.test': 'Subukan ang koneksyon',
+  'probe.testing': 'Sinusubukan…',
+  'probe.ok': 'Nakakonekta · {tools} tool · {ms}ms',
+  'probe.fail': 'Nabigo ang koneksyon: {error} ({ms}ms)'
 }

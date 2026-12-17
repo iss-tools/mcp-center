@@ -19,6 +19,8 @@ export {
   type CenterRealtimeClient,
   type CenterRealtimeEvent,
   type McpCenterApiErrorOptions,
+  type McpProbeInput,
+  type McpProbeResult,
   type PolicyEvaluateInput,
   type SaveConfigResponse,
   type ToolCallInput,

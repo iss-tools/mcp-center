@@ -88,6 +88,7 @@ export interface McpCenterClient {
     stopTunnel: CenterApi['stopTunnel']
     saveCustom: CenterApi['saveCustomIngress']
     clear: CenterApi['clearIngress']
+    test: CenterApi['testMcpEndpoint']
   }
 }
 
@@ -169,7 +170,8 @@ export function createMcpCenterClient(options: McpCenterClientOptions = {}): Mcp
       startTunnel: api.startTunnel,
       stopTunnel: api.stopTunnel,
       saveCustom: api.saveCustomIngress,
-      clear: api.clearIngress
+      clear: api.clearIngress,
+      test: api.testMcpEndpoint
     }
   }
 }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, reactive, ref } from 'vue'
 import { endpointAllowsTool, isHighRiskTool, qualifyTool, type Endpoint } from '@iss-ai/mcp-center-shared'
-import { Copy, KeyRound, Layers, Plus, RefreshCw, Trash2, Waypoints } from 'lucide-vue-next'
+import { KeyRound, Layers, Plug, Plus, RefreshCw, Trash2, Waypoints } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Modal } from '@/components/ui/modal'
@@ -9,10 +9,11 @@ import { Select, type SelectOption } from '@/components/ui/select'
 import Switch from '@/components/ui/switch/Switch.vue'
 import { useCenter } from '@/composables/useCenter'
 import { useI18n } from '@/composables/useI18n'
-import { addressesFor, relayBase, relayHint } from '@/lib/addresses'
 import { confirmDelete } from '@/lib/confirm'
 import { localizedServerName } from '@/lib/i18n-entities'
 import type { EndpointNaming, EndpointSummary } from '@/types'
+
+const AccessGuide = defineAsyncComponent(() => import('@/components/AccessGuide.vue'))
 
 const center = useCenter()
 const { t } = useI18n()
@@ -24,9 +25,13 @@ const groups = computed(() => center.endpoints.value.filter((item) => item.kind 
 onMounted(() => void center.refreshServers())
 
 const ID_PATTERN = /^[a-z][a-z0-9-]{1,31}$/
-const status = computed(() => center.status.value ?? undefined)
-const relayPublic = computed(() => Boolean(relayBase(status.value)?.public))
-const relayHintText = computed(() => relayHint(status.value))
+const guideOpen = ref(false)
+const guideEndpointId = ref('')
+
+function openConnect(group: EndpointSummary): void {
+  guideEndpointId.value = group.id
+  guideOpen.value = true
+}
 
 function randomId(): string {
   return `group-${Math.random().toString(36).slice(2, 6)}`
@@ -48,23 +53,18 @@ function mcpTone(id: string): string {
 }
 
 const groupRows = computed(() =>
-  groups.value.map((group) => {
-    const addrs = addressesFor(status.value, group.id, group.channel)
-    return {
-      group,
-      localUrl: addrs.local,
-      relayUrl: addrs.relay,
-      sourceBadges: group.sources.map((id) => {
-        const entry = serverMap.value.get(id)
-        return {
-          id,
-          label: entry ? localizedServerName(entry) : id,
-          tone: mcpTone(id),
-          statusTitle: statusText(entry?.state?.status)
-        }
-      })
-    }
-  })
+  groups.value.map((group) => ({
+    group,
+    sourceBadges: group.sources.map((id) => {
+      const entry = serverMap.value.get(id)
+      return {
+        id,
+        label: entry ? localizedServerName(entry) : id,
+        tone: mcpTone(id),
+        statusTitle: statusText(entry?.state?.status)
+      }
+    })
+  }))
 )
 
 interface Draft {
@@ -311,17 +311,17 @@ async function remove(group: EndpointSummary): Promise<void> {
 
       <div v-else class="divide-y">
         <div
-          v-for="{ group, localUrl, relayUrl, sourceBadges } in groupRows"
+          v-for="{ group, sourceBadges } in groupRows"
           :key="group.id"
-          class="grid gap-4 p-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start"
+          class="grid gap-4 p-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center"
         >
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2">
               <Waypoints class="h-4 w-4 shrink-0 text-muted-foreground" />
               <span class="text-sm font-semibold">{{ group.name }}</span>
-              <span class="mono rounded-full border px-2 py-0.5 text-[10px] text-muted-foreground">
-                {{ group.id }}
-              </span>
+              <code class="mono rounded bg-secondary/70 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                /mcp/{{ group.id }}
+              </code>
               <span
                 class="rounded-full border px-2 py-0.5 text-[10px]"
                 :class="
@@ -367,53 +367,6 @@ async function remove(group: EndpointSummary): Promise<void> {
                 </span>
               </template>
             </div>
-
-            <div class="mt-3 max-w-2xl space-y-1.5">
-              <div class="flex items-center gap-1.5">
-                <span class="w-9 shrink-0 text-[10px] uppercase tracking-wide text-muted-foreground">{{
-                  t('common.local')
-                }}</span>
-                <code class="mono max-w-full truncate rounded bg-secondary/60 px-2 py-1 text-[11px]">
-                  {{ localUrl }}
-                </code>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  class="h-6 w-6 shrink-0 p-0 text-muted-foreground"
-                  :title="t('mcps.copyLocal')"
-                  @click="center.copyText(localUrl, t('common.copiedLocalUrl'))"
-                >
-                  <Copy class="h-3 w-3" />
-                </Button>
-              </div>
-              <div v-if="relayUrl" class="flex items-center gap-1.5">
-                <span class="w-9 shrink-0 text-[10px] uppercase tracking-wide text-muted-foreground">
-                  {{ relayPublic ? t('common.public') : t('common.relay') }}
-                </span>
-                <code
-                  class="mono min-w-0 flex-1 truncate rounded bg-secondary/60 px-2 py-1 text-[11px]"
-                  :title="relayUrl"
-                >
-                  {{ relayUrl }}
-                </code>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  class="h-6 w-6 shrink-0 p-0 text-muted-foreground"
-                  :title="t('mcps.copyRelay')"
-                  :disabled="!group.enabled"
-                  @click="center.copyText(relayUrl, t('common.copiedRelayUrl'))"
-                >
-                  <Copy class="h-3 w-3" />
-                </Button>
-              </div>
-              <p class="pl-[42px] text-[11px] text-muted-foreground">
-                {{ t('groups.transportHint', { transports: group.transports.join(' / '), count: group.toolCount }) }}
-              </p>
-              <p v-if="!relayUrl" class="pl-[42px] text-[11px] text-muted-foreground">
-                {{ relayHintText }}
-              </p>
-            </div>
           </div>
 
           <div class="flex flex-wrap items-center gap-2 lg:justify-end">
@@ -421,6 +374,10 @@ async function remove(group: EndpointSummary): Promise<void> {
               <Switch :model-value="group.enabled" :disabled="busy === group.id" @update:model-value="toggle(group)" />
               <span>{{ group.enabled ? t('common.enabled') : t('common.disabled') }}</span>
             </label>
+            <Button variant="outline" size="sm" @click="openConnect(group)">
+              <Plug class="h-3.5 w-3.5" />
+              {{ t('common.connect') }}
+            </Button>
             <Button
               v-if="group.channel"
               variant="outline"
@@ -622,5 +579,7 @@ async function remove(group: EndpointSummary): Promise<void> {
         </div>
       </template>
     </Modal>
+
+    <AccessGuide v-if="guideOpen" :open="guideOpen" :endpoint-id="guideEndpointId" @close="guideOpen = false" />
   </div>
 </template>

@@ -121,6 +121,18 @@ export function tunnelConfigPath(home = tunnelHome()): string {
   return path.join(home, 'tunnel.yml')
 }
 
+export function quickTunnelConfigPath(home = tunnelHome()): string {
+  return path.join(home, 'quick-tunnel.yml')
+}
+
+async function ensureQuickTunnelConfig(home?: string): Promise<string> {
+  if (process.platform !== 'win32') return '/dev/null'
+  const file = quickTunnelConfigPath(tunnelHome(home))
+  await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
+  await fs.promises.writeFile(file, '', { mode: 0o600 })
+  return file
+}
+
 export function cloudflaredConfigDir(): string {
   return path.join(os.homedir(), '.cloudflared')
 }
@@ -530,7 +542,12 @@ async function prepareNamed(binary: CloudflaredBinary, request: TunnelRequest): 
   }
 }
 
-function tunnelArgs(request: TunnelRequest, prepared: PreparedNamed | undefined, protocol: TunnelProtocol): string[] {
+export function buildTunnelArgs(
+  request: TunnelRequest,
+  prepared: PreparedNamed | undefined,
+  protocol: TunnelProtocol,
+  quickConfigPath = process.platform === 'win32' ? quickTunnelConfigPath(tunnelHome(request.home)) : '/dev/null'
+): string[] {
   const common = [
     '--no-autoupdate',
     '--loglevel',
@@ -545,7 +562,9 @@ function tunnelArgs(request: TunnelRequest, prepared: PreparedNamed | undefined,
   if (prepared) {
     return ['tunnel', '--config', prepared.configPath, ...common, 'run', prepared.tunnelName]
   }
-  return ['tunnel', '--url', request.origin, ...common]
+  // Explicitly override --config so cloudflared never inherits ~/.cloudflared/config.yml
+  // (whose named-tunnel ingress rules + http_status:404 catch-all would hijack --url).
+  return ['tunnel', '--config', quickConfigPath, '--url', request.origin, ...common]
 }
 
 /**
@@ -568,6 +587,7 @@ export async function openTunnel(request: TunnelRequest): Promise<TunnelSession>
   }
 
   const prepared = kind === 'named' ? await prepareNamed(binary, request) : undefined
+  const quickConfig = kind === 'quick' ? await ensureQuickTunnelConfig(request.home) : undefined
 
   const proxyDetected = await prefersHttp2()
   const order: TunnelProtocol[] = proxyDetected ? ['http2', 'quic'] : ['quic', 'http2']
@@ -580,7 +600,7 @@ export async function openTunnel(request: TunnelRequest): Promise<TunnelSession>
     const protocol = order[attempt]
     log(`以 ${protocol === 'http2' ? 'HTTP/2' : 'QUIC'} 建立隧道…`)
 
-    const child = spawn(binary.path, tunnelArgs(request, prepared, protocol), {
+    const child = spawn(binary.path, buildTunnelArgs(request, prepared, protocol, quickConfig), {
       stdio: ['ignore', 'pipe', 'pipe']
     })
 

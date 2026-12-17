@@ -9,6 +9,9 @@ export { default as ApiEndpointsCard } from './components/api/ApiEndpointsCard.v
 export { default as ApiKeysCard } from './components/settings/ApiKeysCard.vue'
 
 export { default as OverviewView } from './views/OverviewView.vue'
+export { default as CapabilitiesView, type CapabilitiesSubTab } from './views/CapabilitiesView.vue'
+export { default as SecurityView, type SecuritySubTab } from './views/SecurityView.vue'
+export { default as ConnectView, type ConnectSubTab } from './views/ConnectView.vue'
 export { default as McpView } from './views/McpView.vue'
 export { default as GroupsView } from './views/GroupsView.vue'
 export { default as ToolsView } from './views/ToolsView.vue'
@@ -17,7 +20,7 @@ export { default as PluginView } from './views/PluginView.vue'
 export { default as ApprovalsView } from './views/ApprovalsView.vue'
 export { default as LogsView } from './views/LogsView.vue'
 export { default as SettingsView } from './views/SettingsView.vue'
-export { default as SystemSettingsView } from './views/SystemSettingsView.vue'
+export { default as SystemSettingsView, type SystemSubTab } from './views/SystemSettingsView.vue'
 
 export { Button, buttonVariants } from './components/ui/button'
 export { Card } from './components/ui/card'

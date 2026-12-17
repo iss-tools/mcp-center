@@ -1,6 +1,180 @@
+import type { McpProbeInput, McpProbeResult } from '@iss-ai/mcp-center-shared'
 import { isValidTunnelHostname, isValidTunnelName } from '../../ingress/tunnel.js'
+import { proxyFetch } from '../../proxied-fetch.js'
 import { HttpError, readJsonBody } from '../body.js'
 import type { ApiRouter } from '../router.js'
+
+const PROBE_TIMEOUT_MS = 8_000
+const MCP_HEADERS = {
+  'content-type': 'application/json',
+  accept: 'application/json, text/event-stream'
+}
+
+interface JsonRpcBody {
+  result?: { tools?: unknown[] }
+  error?: { code?: number; message?: string }
+}
+
+function parseRpcPayload(text: string): JsonRpcBody | null {
+  const trimmed = text.trim()
+  if (!trimmed) return null
+  if (trimmed.startsWith('{')) {
+    try {
+      return JSON.parse(trimmed) as JsonRpcBody
+    } catch {
+      return null
+    }
+  }
+  for (const line of trimmed.split(/\r?\n/)) {
+    if (!line.startsWith('data:')) continue
+    const payload = line.slice(5).trim()
+    if (!payload.startsWith('{')) continue
+    try {
+      return JSON.parse(payload) as JsonRpcBody
+    } catch {
+      // continue scanning SSE frames
+    }
+  }
+  return null
+}
+
+async function probeLocalEndpoint(url: string): Promise<McpProbeResult> {
+  const started = Date.now()
+  let sessionId: string | null = null
+  try {
+    const initRes = await fetch(url, {
+      method: 'POST',
+      headers: MCP_HEADERS,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-03-26',
+          capabilities: {},
+          clientInfo: { name: 'mcp-center-probe', version: '1.0.0' }
+        }
+      }),
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS)
+    })
+    if (!initRes.ok) {
+      const detail = (await initRes.text()).trim().slice(0, 160)
+      return {
+        ok: false,
+        url,
+        status: initRes.status,
+        durationMs: Date.now() - started,
+        error: detail || `HTTP ${initRes.status}`
+      }
+    }
+    sessionId = initRes.headers.get('mcp-session-id')
+    const listRes = await fetch(url, {
+      method: 'POST',
+      headers: sessionId ? { ...MCP_HEADERS, 'mcp-session-id': sessionId } : MCP_HEADERS,
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS)
+    })
+    const text = await listRes.text()
+    const durationMs = Date.now() - started
+    if (!listRes.ok) {
+      return {
+        ok: false,
+        url,
+        status: listRes.status,
+        durationMs,
+        error: text.trim().slice(0, 160) || `HTTP ${listRes.status}`
+      }
+    }
+    const rpc = parseRpcPayload(text)
+    if (!rpc) {
+      return {
+        ok: false,
+        url,
+        status: listRes.status,
+        durationMs,
+        error: text.trim().slice(0, 160) || 'Invalid MCP response'
+      }
+    }
+    if (rpc.error) {
+      return {
+        ok: false,
+        url,
+        status: listRes.status,
+        durationMs,
+        error: rpc.error.message || `JSON-RPC error (${rpc.error.code ?? 'unknown'})`
+      }
+    }
+    const toolCount = Array.isArray(rpc.result?.tools) ? rpc.result.tools.length : undefined
+    return { ok: true, url, status: listRes.status, durationMs, toolCount }
+  } catch (error) {
+    return {
+      ok: false,
+      url,
+      durationMs: Date.now() - started,
+      error: error instanceof Error ? error.message : String(error)
+    }
+  } finally {
+    if (sessionId) {
+      void fetch(url, {
+        method: 'DELETE',
+        headers: { 'mcp-session-id': sessionId },
+        signal: AbortSignal.timeout(2_000)
+      }).catch(() => undefined)
+    }
+  }
+}
+
+async function probeRelayEndpoint(url: string, useProxy: boolean): Promise<McpProbeResult> {
+  const started = Date.now()
+  try {
+    const fetcher = useProxy ? proxyFetch : fetch
+    const res = await fetcher(url, {
+      method: 'POST',
+      headers: MCP_HEADERS,
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS)
+    })
+    const text = await res.text()
+    const durationMs = Date.now() - started
+    if (res.status < 200 || res.status >= 300) {
+      return {
+        ok: false,
+        url,
+        status: res.status,
+        durationMs,
+        error: text.trim().slice(0, 160) || `HTTP ${res.status}`
+      }
+    }
+    const rpc = parseRpcPayload(text)
+    if (!rpc) {
+      return {
+        ok: false,
+        url,
+        status: res.status,
+        durationMs,
+        error: text.trim().slice(0, 160) || 'Invalid MCP response'
+      }
+    }
+    if (rpc.error) {
+      return {
+        ok: false,
+        url,
+        status: res.status,
+        durationMs,
+        error: rpc.error.message || `JSON-RPC error (${rpc.error.code ?? 'unknown'})`
+      }
+    }
+    const toolCount = Array.isArray(rpc.result?.tools) ? rpc.result.tools.length : undefined
+    return { ok: true, url, status: res.status, durationMs, toolCount }
+  } catch (error) {
+    return {
+      ok: false,
+      url,
+      durationMs: Date.now() - started,
+      error: error instanceof Error ? error.message : String(error)
+    }
+  }
+}
 
 export function registerIngressRoutes(router: ApiRouter): void {
   router.add('POST', '/api/ingress/auth/login', async ({ runtime, deps, send }) => {
@@ -88,5 +262,41 @@ export function registerIngressRoutes(router: ApiRouter): void {
   router.add('POST', '/api/ingress/local', ({ runtime, deps, send }) => {
     deps.ingress.clear()
     send(200, { ok: true, ingress: deps.ingress.get(), config: runtime.config })
+  })
+
+  router.add('POST', '/api/ingress/test', async ({ req, runtime, deps, send }) => {
+    const body = await readJsonBody<McpProbeInput>(req)
+    const mode = body.mode === 'local' ? 'local' : 'relay'
+    const requestedId = typeof body.endpointId === 'string' && body.endpointId.trim() ? body.endpointId.trim() : ''
+
+    if (mode === 'local') {
+      const targetEndpoint =
+        (requestedId ? runtime.endpointById(requestedId) : undefined) ??
+        runtime.endpointById('all') ??
+        runtime.allEndpoints().find((item) => item.enabled) ??
+        runtime.allEndpoints()[0]
+      if (!targetEndpoint) {
+        send(200, { ok: false, url: '', durationMs: 0, error: '没有可用的本地出口' } satisfies McpProbeResult)
+        return
+      }
+      const url = `${runtime.localApi.replace(/\/+$/, '')}/mcp/${encodeURIComponent(targetEndpoint.id)}`
+      send(200, await probeLocalEndpoint(url))
+      return
+    }
+
+    const ingress = deps.ingress.get()
+    const isPublic = ingress.state === 'running' && Boolean(ingress.publicOrigin)
+    const baseOrigin = (isPublic ? ingress.publicOrigin : runtime.config.relayUrl).replace(/\/+$/, '')
+    if (!baseOrigin) {
+      send(200, { ok: false, url: '', durationMs: 0, error: '未配置可用的中继或公网入口' } satisfies McpProbeResult)
+      return
+    }
+
+    const endpoint = requestedId ? runtime.endpointById(requestedId) : undefined
+    const url = endpoint?.channel
+      ? `${baseOrigin}/mcp?channel=${encodeURIComponent(endpoint.channel)}`
+      : `${baseOrigin}/mcp?channel=${encodeURIComponent(runtime.config.channel)}${requestedId ? `&endpoint=${encodeURIComponent(requestedId)}` : ''}`
+
+    send(200, await probeRelayEndpoint(url, isPublic))
   })
 }

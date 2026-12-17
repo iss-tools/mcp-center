@@ -14,6 +14,8 @@ import {
   type ConsoleStatePayload,
   type EndpointToolsPayload,
   type IngressStatus,
+  type McpProbeInput,
+  type McpProbeResult,
   type PolicyEvaluateInput,
   type PolicyExplain,
   type PolicyStat,
@@ -131,6 +133,11 @@ export function createControlApi(options: CenterApiOptions = {}): CenterApi {
         body: JSON.stringify({ origin, useAsRelay })
       }),
     clearIngress: () => request<{ ok: boolean; config: ConsoleAppConfig }>(endpoints.ingressLocal, { method: 'POST' }),
+    testMcpEndpoint: (input?: McpProbeInput) =>
+      request<McpProbeResult>(endpoints.ingressTest, {
+        method: 'POST',
+        body: JSON.stringify(input ?? {})
+      }),
     clearLogs: () => request<CenterOkResponse>(endpoints.logs, { method: 'DELETE' }),
     fetchCommands: (date?: string, limit = 200) => {
       const params = new URLSearchParams()
