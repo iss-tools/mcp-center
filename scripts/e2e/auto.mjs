@@ -72,12 +72,12 @@ function launch(name, command, args, env) {
 let shuttingDown = false
 let exitCode = 0
 
-function stopAll() {
+function stopAll(signal = 'SIGTERM') {
   shuttingDown = true
   for (const { child } of children) {
     if (child.exitCode === null && !child.killed) {
       try {
-        child.kill('SIGTERM')
+        child.kill(signal)
       } catch {
         // 已经退出的进程忽略即可
       }
@@ -85,9 +85,55 @@ function stopAll() {
   }
 }
 
-function cleanup() {
+async function stopAllAndWait(timeoutMs = 5_000) {
+  stopAll('SIGTERM')
+  const pending = children
+    .filter(({ child }) => child.exitCode === null)
+    .map(
+      ({ child }) =>
+        new Promise((resolve) => {
+          if (child.exitCode !== null) return resolve()
+          child.once('exit', resolve)
+        })
+    )
+  if (pending.length === 0) return
+
+  await Promise.race([Promise.all(pending), new Promise((resolve) => setTimeout(resolve, timeoutMs))])
+
+  const stillAlive = children.filter(({ child }) => child.exitCode === null)
+  if (stillAlive.length > 0) {
+    stopAll('SIGKILL')
+    await Promise.race([
+      Promise.all(
+        stillAlive.map(
+          ({ child }) =>
+            new Promise((resolve) => {
+              if (child.exitCode !== null) return resolve()
+              child.once('exit', resolve)
+            })
+        )
+      ),
+      new Promise((resolve) => setTimeout(resolve, 1_000))
+    ])
+  }
+}
+
+function removeHome() {
+  try {
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  } catch {
+    // 临时目录位于 os.tmpdir()，偶发残留句柄时不让已通过的 E2E 误报失败
+  }
+}
+
+function cleanupSync() {
   stopAll()
-  fs.rmSync(home, { recursive: true, force: true })
+  removeHome()
+}
+
+async function cleanup() {
+  await stopAllAndWait()
+  removeHome()
 }
 
 function fail(message) {
@@ -95,7 +141,7 @@ function fail(message) {
   exitCode = 1
   console.error(`\n✗ ${message}`)
   console.error(output.slice(-40).join('\n'))
-  cleanup()
+  cleanupSync()
   process.exit(1)
 }
 
@@ -119,11 +165,11 @@ async function getJson(url) {
 }
 
 process.on('SIGINT', () => {
-  cleanup()
+  cleanupSync()
   process.exit(130)
 })
 process.on('SIGTERM', () => {
-  cleanup()
+  cleanupSync()
   process.exit(130)
 })
 process.on('exit', () => {
@@ -168,5 +214,5 @@ if (code !== 0) {
   console.log('✓ e2e 全部通过（中继 + 中心 + 控制台）')
 }
 
-cleanup()
+await cleanup()
 process.exit(exitCode)
