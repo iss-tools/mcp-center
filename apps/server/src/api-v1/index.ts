@@ -3,7 +3,18 @@ import type { URL } from 'node:url'
 import type { CenterRuntime, RuntimeEvent } from '@iss-ai/mcp-center-core'
 import { apiKeyAllowsEndpoint, apiKeyHasScope, type ApiKeyRecord, type ApiKeyScope } from '@iss-ai/mcp-center-shared'
 import { clampLimit, decodePathParam, HttpError, readJsonBody } from '../console/body.js'
+import {
+  buildEndpointOpenApiSpec,
+  exportFunctionTools,
+  extractBinaryResult,
+  parseMultipartArgs,
+  unwrapToolResult,
+  type FunctionToolsFormat,
+  type ToolCallResponseFormat
+} from './adapters.js'
 import { buildOpenApiSpec } from './openapi.js'
+
+const MAX_TOOL_CALL_BYTES = 30 * 1024 * 1024
 
 export type ApiV1ErrorCode =
   'UNAUTHORIZED' | 'FORBIDDEN' | 'NOT_FOUND' | 'BAD_REQUEST' | 'CONFLICT' | 'ENDPOINT_DISABLED' | 'INTERNAL_ERROR'
@@ -57,6 +68,46 @@ function asArguments(value: unknown): Record<string, unknown> | undefined {
   if (value === undefined || value === null) return {}
   if (typeof value !== 'object' || Array.isArray(value)) return undefined
   return value as Record<string, unknown>
+}
+
+function extractCallArguments(body: unknown): Record<string, unknown> | undefined {
+  if (body === undefined || body === null) return {}
+  if (typeof body !== 'object' || Array.isArray(body)) return undefined
+  const obj = body as Record<string, unknown>
+  const keys = Object.keys(obj)
+  // Backwards-compatible `{ arguments: { ... } }` envelope when no sibling tool fields are present
+  if (keys.length === 1 && keys[0] === 'arguments') {
+    return asArguments(obj.arguments)
+  }
+  return obj
+}
+
+async function readRawBody(req: http.IncomingMessage, maxBytes: number): Promise<Buffer> {
+  const chunks: Buffer[] = []
+  let bytes = 0
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8')
+    bytes += buf.byteLength
+    if (bytes > maxBytes) {
+      const mb = Math.round((maxBytes / (1024 * 1024)) * 10) / 10
+      throw new HttpError(413, `请求体过大（上限 ${mb}MB）`)
+    }
+    chunks.push(buf)
+  }
+  return Buffer.concat(chunks)
+}
+
+function resolveResponseFormat(url: URL, acceptHeader: string | undefined): ToolCallResponseFormat {
+  const query = url.searchParams.get('format')?.trim().toLowerCase()
+  if (query === 'raw' || query === 'binary' || query === 'mcp') return query
+  if (url.searchParams.get('unwrap') === '1' || url.searchParams.get('unwrap') === 'true') return 'raw'
+  if (
+    typeof acceptHeader === 'string' &&
+    /^(image\/|application\/pdf|application\/octet-stream)/i.test(acceptHeader.trim())
+  ) {
+    return 'binary'
+  }
+  return 'mcp'
 }
 
 function messageOf(error: unknown): string {
@@ -127,6 +178,67 @@ export async function dispatchApiV1(ctx: ApiV1Context): Promise<void> {
       return
     }
 
+    const endpointOpenApiMatch = /^\/api\/v1\/endpoints\/([^/]+)\/openapi\.json$/.exec(pathname)
+    if (method === 'GET' && endpointOpenApiMatch) {
+      const key = requireAuth(ctx, ['invoke', 'read'])
+      if (!key) return
+      const endpointId = decodePathParam(endpointOpenApiMatch[1], '出口 ID')
+      if (!apiKeyAllowsEndpoint(key, endpointId)) {
+        sendError(send, 403, 'FORBIDDEN', `当前 API Key 无权访问出口 ${endpointId}`)
+        return
+      }
+      const endpoint = runtime.endpointById(endpointId)
+      if (!endpoint) {
+        sendError(send, 404, 'NOT_FOUND', `出口 ${endpointId} 不存在`)
+        return
+      }
+      if (!endpoint.enabled) {
+        sendError(send, 409, 'ENDPOINT_DISABLED', `出口 ${endpointId} 已停用`)
+        return
+      }
+      const tools = runtime.gateway.listTools(runtime.viewFor(endpoint))
+      send(
+        200,
+        buildEndpointOpenApiSpec({
+          endpoint: { id: endpoint.id, name: endpoint.name, description: endpoint.description },
+          tools,
+          version: runtime.version,
+          serverUrl: `${url.protocol}//${url.host}`
+        })
+      )
+      return
+    }
+
+    const endpointFunctionToolsMatch = /^\/api\/v1\/endpoints\/([^/]+)\/function-tools$/.exec(pathname)
+    if (method === 'GET' && endpointFunctionToolsMatch) {
+      const key = requireAuth(ctx, ['invoke', 'read'])
+      if (!key) return
+      const endpointId = decodePathParam(endpointFunctionToolsMatch[1], '出口 ID')
+      if (!apiKeyAllowsEndpoint(key, endpointId)) {
+        sendError(send, 403, 'FORBIDDEN', `当前 API Key 无权访问出口 ${endpointId}`)
+        return
+      }
+      const endpoint = runtime.endpointById(endpointId)
+      if (!endpoint) {
+        sendError(send, 404, 'NOT_FOUND', `出口 ${endpointId} 不存在`)
+        return
+      }
+      if (!endpoint.enabled) {
+        sendError(send, 409, 'ENDPOINT_DISABLED', `出口 ${endpointId} 已停用`)
+        return
+      }
+      const rawFormat = (url.searchParams.get('format') ?? 'openai').trim().toLowerCase()
+      const format: FunctionToolsFormat = rawFormat === 'anthropic' || rawFormat === 'gemini' ? rawFormat : 'openai'
+      const tools = runtime.gateway.listTools(runtime.viewFor(endpoint))
+      send(200, {
+        ok: true,
+        endpoint: endpoint.id,
+        format,
+        tools: exportFunctionTools(tools, format)
+      })
+      return
+    }
+
     const toolCallMatch = /^\/api\/v1\/endpoints\/([^/]+)\/tools\/([^/]+)\/call$/.exec(pathname)
     if (method === 'POST' && toolCallMatch) {
       const key = requireAuth(ctx, ['invoke'])
@@ -146,19 +258,58 @@ export async function dispatchApiV1(ctx: ApiV1Context): Promise<void> {
         sendError(send, 409, 'ENDPOINT_DISABLED', `出口 ${endpointId} 已停用`)
         return
       }
-      const body = await readJsonBody<{ arguments?: unknown }>(req)
-      const args = asArguments(body?.arguments)
+      const contentType = typeof req.headers['content-type'] === 'string' ? req.headers['content-type'] : ''
+      let args: Record<string, unknown> | undefined
+      if (/^multipart\/form-data/i.test(contentType)) {
+        const rawBody = await readRawBody(req, MAX_TOOL_CALL_BYTES)
+        args = await parseMultipartArgs(rawBody, contentType)
+      } else {
+        const body = await readJsonBody<unknown>(req, MAX_TOOL_CALL_BYTES)
+        args = extractCallArguments(body)
+      }
       if (!args) {
         sendError(send, 400, 'BAD_REQUEST', 'arguments 必须是 JSON 对象')
         return
       }
+      const format = resolveResponseFormat(url, req.headers.accept)
       const started = Date.now()
       const result = await runtime.gateway.callTool(toolName, args, runtime.viewFor(endpoint))
+      const durationMs = Date.now() - started
+
+      if (format === 'binary' && !result.isError) {
+        const binary = extractBinaryResult(result as Record<string, unknown>)
+        if (binary) {
+          res.writeHead(200, {
+            'content-type': binary.mimeType,
+            'content-length': String(binary.buffer.byteLength),
+            'x-mcp-duration-ms': String(durationMs),
+            ...cors
+          })
+          res.end(binary.buffer)
+          return
+        }
+      }
+
+      if (format === 'raw') {
+        const payload = unwrapToolResult(result as Record<string, unknown>)
+        if (result.isError) {
+          send(502, { ok: false, error: { code: 'INTERNAL_ERROR', message: '工具返回错误' }, result: payload })
+          return
+        }
+        res.writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'x-mcp-duration-ms': String(durationMs),
+          ...cors
+        })
+        res.end(JSON.stringify(payload))
+        return
+      }
+
       send(200, {
         ok: !result.isError,
         endpoint: endpointId,
         tool: toolName,
-        durationMs: Date.now() - started,
+        durationMs,
         result
       })
       return

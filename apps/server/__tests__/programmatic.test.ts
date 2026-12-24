@@ -14,7 +14,11 @@ describe('@iss-ai/mcp-center programmatic exports', () => {
     expect(typeof serverPkg.buildOpenApiSpec).toBe('function')
     expect(typeof serverPkg.uiDistDir).toBe('function')
     expect(Array.isArray(serverPkg.builtinMcps)).toBe(true)
-    expect(serverPkg.builtinMcps.map((m) => m.id)).toEqual(['files', 'shell', 'git'])
+    const expectedBuiltins =
+      process.platform === 'darwin'
+        ? ['files', 'shell', 'git', 'search', 'apple', 'macos']
+        : ['files', 'shell', 'git', 'search']
+    expect(serverPkg.builtinMcps.map((m) => m.id)).toEqual(expectedBuiltins)
   })
 
   it('supports injecting in-memory ConfigStore, AuditStore and CommandStore without disk writes', async () => {

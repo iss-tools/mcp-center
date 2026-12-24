@@ -140,17 +140,58 @@ export function buildOpenApiSpec(version: string, serverUrl: string): Record<str
           }
         }
       },
-      '/api/v1/endpoints/{id}/tools/{tool}/call': {
-        post: {
-          summary: '通过指定出口调用工具（scope: invoke）',
+      '/api/v1/endpoints/{id}/openapi.json': {
+        get: {
+          summary: '动态生成指定出口的工具级 OpenAPI 3.1.0 契约文档（可直接导入 Dify / Coze / n8n / GPT Actions）',
+          security: bearer,
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'OpenAPI 3.1.0 JSON' },
+            '401': errorResponse,
+            '403': errorResponse,
+            '404': errorResponse,
+            '409': errorResponse
+          }
+        }
+      },
+      '/api/v1/endpoints/{id}/function-tools': {
+        get: {
+          summary: '导出指定出口的大模型 Function Calling Schema（OpenAI / Anthropic / Gemini）',
           security: bearer,
           parameters: [
             { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
-            { name: 'tool', in: 'path', required: true, schema: { type: 'string' } }
+            {
+              name: 'format',
+              in: 'query',
+              schema: { type: 'string', enum: ['openai', 'anthropic', 'gemini'], default: 'openai' }
+            }
+          ],
+          responses: {
+            '200': { description: 'Function Calling Schema 列表' },
+            '401': errorResponse,
+            '403': errorResponse,
+            '404': errorResponse,
+            '409': errorResponse
+          }
+        }
+      },
+      '/api/v1/endpoints/{id}/tools/{tool}/call': {
+        post: {
+          summary: '通过指定出口调用工具（支持 JSON 包裹或直传参数、multipart/form-data 上传及 raw/binary 响应）',
+          security: bearer,
+          parameters: [
+            { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'tool', in: 'path', required: true, schema: { type: 'string' } },
+            {
+              name: 'format',
+              in: 'query',
+              schema: { type: 'string', enum: ['mcp', 'raw', 'binary'], default: 'mcp' }
+            }
           ],
           requestBody: {
             content: {
-              'application/json': { schema: { $ref: '#/components/schemas/ToolCallRequest' } }
+              'application/json': { schema: { $ref: '#/components/schemas/ToolCallRequest' } },
+              'multipart/form-data': { schema: { type: 'object', additionalProperties: true } }
             }
           },
           responses: {
