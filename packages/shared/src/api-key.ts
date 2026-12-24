@@ -1,9 +1,11 @@
+import type { ServerToolFilter } from './registry.js'
+
 /**
  * 对外集成 API Key 模型与纯校验逻辑。
  *
- * 与控制台本机接口不同，`/api/v1/*` 面向外部系统与脚本：
+ * 同时服务于 `/api/v1/*` 开放 API 与 `/mcp/<endpointId>` MCP 出口：
  * - 明文 token 仅在创建时返回一次，配置里只持久化 SHA-256 哈希与前缀预览；
- * - 通过 `scopes`（invoke / read / admin）与可选 `endpoints` 白名单实现最小权限隔离。
+ * - 通过 `scopes`、`endpoints` 白名单、`tools` 过滤与 `expiresAt` 实现最小权限隔离。
  */
 export const API_KEY_SCOPES = ['invoke', 'read', 'admin'] as const
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number]
@@ -18,6 +20,10 @@ export interface ApiKeyRecord {
   scopes: ApiKeyScope[]
   /** 可选出口白名单；省略或为空表示允许访问全部出口。 */
   endpoints?: string[]
+  /** 可选工具级过滤（allow / deny，支持通配符），在同一出口下按 Key 二次裁剪工具。 */
+  tools?: ServerToolFilter
+  /** 可选过期时间（ISO 字符串）。 */
+  expiresAt?: string
   enabled: boolean
   createdAt: string
   lastUsedAt?: string
@@ -48,6 +54,30 @@ export function normalizeApiKeyEndpoints(value: unknown): string[] | undefined {
   return items
 }
 
+export function normalizeApiKeyTools(value: unknown): ServerToolFilter | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const raw = value as { allow?: unknown; deny?: unknown }
+  const clean = (list: unknown): string[] | undefined => {
+    if (!Array.isArray(list)) return undefined
+    const items = [
+      ...new Set(
+        list.filter((item): item is string => typeof item === 'string' && Boolean(item.trim())).map((s) => s.trim())
+      )
+    ]
+    return items.length > 0 ? items : undefined
+  }
+  const allow = clean(raw.allow)
+  const deny = clean(raw.deny)
+  return allow || deny ? { ...(allow ? { allow } : {}), ...(deny ? { deny } : {}) } : undefined
+}
+
+export function normalizeApiKeyExpiresAt(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value.trim()) return undefined
+  const time = Date.parse(value.trim())
+  if (!Number.isFinite(time)) return undefined
+  return new Date(time).toISOString()
+}
+
 export function normalizeApiKeys(raw: unknown): ApiKeyRecord[] {
   if (!Array.isArray(raw)) return []
   const records: ApiKeyRecord[] = []
@@ -62,6 +92,8 @@ export function normalizeApiKeys(raw: unknown): ApiKeyRecord[] {
     if (!id || !name || !prefix || !/^[a-f0-9]{64}$/.test(tokenHash) || seen.has(id)) continue
     seen.add(id)
     const endpoints = normalizeApiKeyEndpoints(candidate.endpoints)
+    const tools = normalizeApiKeyTools(candidate.tools)
+    const expiresAt = normalizeApiKeyExpiresAt(candidate.expiresAt)
     const lastUsedAt =
       typeof candidate.lastUsedAt === 'string' && candidate.lastUsedAt.trim() ? candidate.lastUsedAt.trim() : undefined
     records.push({
@@ -71,6 +103,8 @@ export function normalizeApiKeys(raw: unknown): ApiKeyRecord[] {
       tokenHash,
       scopes: normalizeApiKeyScopes(candidate.scopes),
       ...(endpoints ? { endpoints } : {}),
+      ...(tools ? { tools } : {}),
+      ...(expiresAt ? { expiresAt } : {}),
       enabled: typeof candidate.enabled === 'boolean' ? candidate.enabled : true,
       createdAt:
         typeof candidate.createdAt === 'string' && candidate.createdAt.trim()
@@ -97,4 +131,10 @@ export function apiKeyHasScope(key: Pick<ApiKeyRecord, 'scopes'>, required: ApiK
 export function apiKeyAllowsEndpoint(key: Pick<ApiKeyRecord, 'endpoints'>, endpointId: string): boolean {
   if (!key.endpoints || key.endpoints.length === 0) return true
   return key.endpoints.includes(endpointId)
+}
+
+export function isApiKeyExpired(key: Pick<ApiKeyRecord, 'expiresAt'>, nowMs = Date.now()): boolean {
+  if (!key.expiresAt) return false
+  const time = Date.parse(key.expiresAt)
+  return Number.isFinite(time) && time <= nowMs
 }

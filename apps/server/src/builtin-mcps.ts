@@ -5,6 +5,9 @@ import { adaptToolMap, authorizePath, fail, realPathFor, resolvePath, shellQuote
 import { fsToolMap, type FsContext } from '@iss-ai/mcp-center-mcp-files'
 import { gitToolMap, type GitContext } from '@iss-ai/mcp-center-mcp-git'
 import { shellToolMap, type ShellContext } from '@iss-ai/mcp-center-mcp-shell'
+import { webToolMap, type WebContext } from '@iss-ai/mcp-center-mcp-search'
+import { appleToolMap, type AppleContext } from '@iss-ai/mcp-center-mcp-apple'
+import { macosToolMap, type MacOsContext } from '@iss-ai/mcp-center-mcp-macos'
 
 const FS_ACTION_LABELS: Record<string, string> = {
   fs_list: '操作',
@@ -301,4 +304,45 @@ export const shellMcp: McpPackage = adaptToolMap<ShellContext>(shellToolMap, {
   }
 })
 
-export const builtinMcps: McpPackage[] = [filesMcp, shellMcp, gitMcp]
+export const searchMcp: McpPackage = adaptToolMap<WebContext>(webToolMap, {
+  id: 'search',
+  name: '网页搜索工具集',
+  description: '多引擎联网搜索与网页正文提取，支持免 Key 开箱即用与自动降级',
+  createContext: (deps) => ({
+    env: deps.env?.(),
+    timeoutMs: deps.shellTimeoutMs(),
+    maxOutputChars: deps.maxOutputChars()
+  })
+})
+
+export const appleMcp: McpPackage = adaptToolMap<AppleContext>(appleToolMap, {
+  id: 'apple',
+  name: 'Apple 应用工具集',
+  description:
+    'macOS 本地应用工具集（Numbers / Pages / Keynote / 备忘录 / 邮件 / 日历 / 提醒事项 / 通讯录，纯 TS + osascript）',
+  createContext: (deps) => ({
+    workspace: deps.workspace(),
+    timeoutMs: deps.shellTimeoutMs(),
+    maxOutputChars: deps.maxOutputChars()
+  })
+})
+
+export const macosMcp: McpPackage = adaptToolMap<MacOsContext>(macosToolMap, {
+  id: 'macos',
+  name: 'macOS 系统工具集',
+  description:
+    'Vision OCR/二维码、PDFKit、剪贴板、通知、快捷指令、Finder 选区、浏览器标签页、sips/textutil 转换与系统控制',
+  createContext: (deps) => ({
+    workspace: deps.workspace(),
+    timeoutMs: deps.shellTimeoutMs(),
+    maxOutputChars: deps.maxOutputChars()
+  })
+})
+
+export const builtinMcps: McpPackage[] = [
+  filesMcp,
+  shellMcp,
+  gitMcp,
+  searchMcp,
+  ...(process.platform === 'darwin' ? [appleMcp, macosMcp] : [])
+]

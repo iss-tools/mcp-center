@@ -4,6 +4,7 @@ import { URL } from 'node:url'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { CenterRuntime, RuntimeEvent } from '@iss-ai/mcp-center-core'
 import { dispatchApiV1 } from '../api-v1/index.js'
+import { McpOAuthServer } from '../oauth/server.js'
 import { HttpExits } from '../transports/http-exit.js'
 import type { RelayClient } from '../transports/relay-client.js'
 import { HttpError } from './body.js'
@@ -74,7 +75,8 @@ export async function startControlServer(
   deps: ControlDeps
 ): Promise<ControlServer> {
   const router = createApiRouter()
-  const httpExits = new HttpExits(runtime)
+  const oauthServer = new McpOAuthServer(runtime)
+  const httpExits = new HttpExits(runtime, oauthServer)
   let actualPort = runtime.config.uiPort
 
   const server = http.createServer(async (req, res) => {
@@ -82,7 +84,7 @@ export async function startControlServer(
     const allowOrigin = isAllowedOrigin(origin, actualPort)
     const cors: Record<string, string> = {
       'access-control-allow-methods': 'GET,POST,PUT,DELETE,OPTIONS',
-      'access-control-allow-headers': 'content-type,authorization,x-mcp-center',
+      'access-control-allow-headers': 'content-type,authorization,x-api-key,x-mcp-center',
       'access-control-allow-origin': origin && allowOrigin ? origin : `http://127.0.0.1:${actualPort}`,
       vary: 'origin'
     }
@@ -116,11 +118,23 @@ export async function startControlServer(
       return
     }
 
+    const proto =
+      typeof req.headers['x-forwarded-proto'] === 'string'
+        ? req.headers['x-forwarded-proto'].split(',')[0].trim()
+        : 'http'
+    const baseOrigin = `${proto}://${req.headers.host ?? `127.0.0.1:${actualPort}`}`
+
+    // OAuth 2.1 发现、动态注册、授权、令牌与上游回调端点
+    if (url.pathname.startsWith('/.well-known/oauth-') || url.pathname.startsWith('/oauth/')) {
+      const handled = await oauthServer.handlePublicRequest(req, res, url, baseOrigin)
+      if (handled) return
+    }
+
     // MCP 出口走独立分支：外部客户端不会带 x-mcp-center 头，也不该被 CSRF 检查拦住。
     const exit = /^\/mcp\/([a-z][a-z0-9-]{1,31})\/?$/.exec(url.pathname)
     if (exit) {
       try {
-        await httpExits.handle(req, res, exit[1])
+        await httpExits.handle(req, res, exit[1], baseOrigin)
       } catch (error) {
         if (!res.writableEnded) {
           if (!res.headersSent) {
@@ -149,7 +163,7 @@ export async function startControlServer(
     }
 
     try {
-      const handled = await router.dispatch({ req, res, url, runtime, relay, deps, send })
+      const handled = await router.dispatch({ req, res, url, runtime, relay, deps, oauth: oauthServer, send })
       if (!handled) send(404, { error: '接口不存在' })
     } catch (error) {
       const status = error instanceof HttpError ? error.status : 500

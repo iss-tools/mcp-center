@@ -41,6 +41,28 @@ const BUILTIN_DEFAULTS: Record<
       '前台执行与后台任务，超时与输出裁剪由中心统一控制',
       '前台执行与后台任务，超时与输出裁剪由本地服务统一控制'
     ]
+  },
+  search: {
+    nameKey: 'builtin.mcp.search.name',
+    descKey: 'builtin.mcp.search.desc',
+    defaultNames: ['网页搜索工具集', 'search'],
+    defaultDescs: ['多引擎联网搜索与网页正文提取，支持免 Key 开箱即用与自动降级']
+  },
+  apple: {
+    nameKey: 'builtin.mcp.apple.name',
+    descKey: 'builtin.mcp.apple.desc',
+    defaultNames: ['Apple 应用工具集', 'apple'],
+    defaultDescs: [
+      'macOS 本地应用工具集（Numbers / Pages / Keynote / 备忘录 / 邮件 / 日历 / 提醒事项 / 通讯录，纯 TS + osascript）'
+    ]
+  },
+  macos: {
+    nameKey: 'builtin.mcp.macos.name',
+    descKey: 'builtin.mcp.macos.desc',
+    defaultNames: ['macOS 系统工具集', 'macos'],
+    defaultDescs: [
+      'Vision OCR/二维码、PDFKit、剪贴板、通知、快捷指令、Finder 选区、浏览器标签页、sips/textutil 转换与系统控制'
+    ]
   }
 }
 

@@ -296,7 +296,11 @@ export class RelayClient {
 
     const task = (async () => {
       const transport = new RelayTransport((message) => this.writeMessage(endpointId, message))
-      const server = createGatewayServer(this.runtime, endpointId ? () => this.runtime.viewOf(endpointId) : undefined)
+      const sessionId = `relay:${endpointId || 'default'}`
+      const server = createGatewayServer(this.runtime, endpointId ? () => this.runtime.viewOf(endpointId) : undefined, {
+        clientSource: 'remote',
+        sessionId
+      })
       await server.connect(transport)
       const session: RelaySession = { server, transport, ids: new Map() }
       this.sessions.set(endpointId, session)
@@ -311,6 +315,7 @@ export class RelayClient {
     const session = this.sessions.get(endpointId)
     if (!session) return
     this.sessions.delete(endpointId)
+    this.runtime.clearSessionTrustedRoots(`relay:${endpointId || 'default'}`)
     session.ids.clear()
     void session.server.close().catch(() => undefined)
   }

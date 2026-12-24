@@ -54,6 +54,11 @@ export class Pipeline {
 
   constructor(private readonly deps: PipelineDeps) {}
 
+  /** 当前正在执行的工具调用所属会话的工作目录（若存在）。 */
+  currentCwd(): string | undefined {
+    return this.als.getStore()?.call.cwd
+  }
+
   /** 只看结论、不触发审批，供 `policy_check` 与试算接口使用。 */
   async evaluate(context: GuardContext | CallContext): Promise<GuardResult> {
     return this.deps.host.intercept(this.toCall(context), this.deps.config().plugins)
@@ -143,6 +148,7 @@ export class Pipeline {
       command: call.command,
       target: call.targetPath,
       arguments: safeArgs,
+      principal: call.principal,
       message: result.reason,
       level: 'audit' as const
     }
@@ -169,7 +175,10 @@ export class Pipeline {
         command: call.command,
         targetPath: call.targetPath,
         arguments: safeArgs,
-        ruleId: result.ruleId
+        ruleId: result.ruleId,
+        clientSource: call.clientSource,
+        sessionId: call.sessionId,
+        principal: call.principal
       },
       this.deps.config().approvalTimeoutMs
     )

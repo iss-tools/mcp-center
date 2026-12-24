@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import type { GuardContext, GuardResult, PluginHost } from '@iss-ai/mcp-center-plugin-sdk'
 import type { GuardField, McpDeps, McpPackage } from '@iss-ai/mcp-center-mcp-kit'
 import {
@@ -9,6 +11,7 @@ import {
   type ApiKeyPublic,
   type ApiKeyRecord,
   type AppConfig,
+  type ApprovalGrantRoot,
   type ApprovalRequest,
   type Endpoint,
   type EndpointKind,
@@ -63,6 +66,7 @@ import { Gateway } from './gateway/index.js'
 import { builtinDescriptors, builtinGuardFields, createBuiltinSources, type BuiltinSource } from './builtin/index.js'
 import { Pipeline } from './pipeline/index.js'
 import { ServerRegistry } from './registry/index.js'
+import { expandEnvPlaceholders, finishUpstreamOAuth, OAuthTokenStore, startUpstreamOAuth } from './upstream/auth.js'
 
 export type RuntimeEvent =
   | { type: 'log'; data: LogEntry }
@@ -91,6 +95,8 @@ export interface RuntimeDeps {
   auditStore?: AuditStore
   /** 可选自定义命令执行历史存储适配器（不传时默认写入本地按天 JSON 文件）。 */
   commandStore?: CommandStore
+  /** 可选上游 OAuth 令牌存储。 */
+  oauthTokenStore?: OAuthTokenStore
 }
 
 /**
@@ -104,6 +110,7 @@ export class CenterRuntime {
   readonly version = VERSION
   readonly logger: AuditStore
   readonly commandHistory: CommandStore
+  readonly oauthTokens: OAuthTokenStore
   readonly approvals = new ApprovalQueue()
   readonly jobs = new Map<string, ShellJob>()
   readonly registry: ServerRegistry
@@ -119,6 +126,8 @@ export class CenterRuntime {
   ingressStatus: IngressStatus
 
   private listeners = new Set<(event: RuntimeEvent) => void>()
+  /** 按会话记录通过审批弹窗临时信任的目录（进程退出或会话关闭即失效）。 */
+  private sessionTrusted = new Map<string, Set<string>>()
   /** 上一次判断的暴露面状态，用来只在「变成公网可达」时告警一次。 */
   private exposureWasPublic = false
 
@@ -129,6 +138,7 @@ export class CenterRuntime {
     this.config = config
     this.logger = deps.auditStore ?? new AuditLogger()
     this.commandHistory = deps.commandStore ?? new CommandHistoryStore()
+    this.oauthTokens = deps.oauthTokenStore ?? new OAuthTokenStore()
 
     const endpoint = parseRelayEndpoint(config.relayUrl)
     this.relayStatus = {
@@ -162,13 +172,15 @@ export class CenterRuntime {
 
     this.registry = new ServerRegistry(config.servers, (servers) => this.persistServers(servers))
 
-    this.builtin = createBuiltinSources(deps.mcps, this.mcpDeps())
+    this.builtin = createBuiltinSources(deps.mcps, (serverId) => this.mcpDeps(serverId))
 
     this.discovery = new Discovery({
       entries: () => this.registry.list(),
       builtin: (id) => this.builtin.find((source) => source.id === id)?.provider,
       defaultTimeoutMs: () => this.config.mcpTimeoutMs,
       probeTimeoutMs: () => this.config.mcpProbeTimeoutMs,
+      oauthStore: this.oauthTokens,
+      oauthRedirectUrl: () => `${this.localApi}/oauth/upstream/callback`,
       log: (entry) => this.logger.log(entry),
       onChange: () => this.emit({ type: 'catalog' })
     })
@@ -178,7 +190,8 @@ export class CenterRuntime {
       discovery: this.discovery,
       pipeline: this.pipeline,
       logger: this.logger,
-      workspace: () => this.config.workspace
+      workspace: () => this.config.workspace,
+      sessionTrustedRoots: (sessionId) => this.getSessionTrustedRoots(sessionId)
     })
 
     this.logger.onLog((entry) => this.emit({ type: 'log', data: entry }))
@@ -284,6 +297,7 @@ export class CenterRuntime {
     return this.mutateRegistry(() => {
       const entry = this.registry.add(input)
       this.assertNoGroupIdCollision([entry])
+      this.unmarkRemovedBuiltins([entry.id])
       return { result: entry, changedId: entry.id }
     })
   }
@@ -293,6 +307,7 @@ export class CenterRuntime {
     return this.mutateRegistry(() => {
       const entries = this.registry.addMany(inputs)
       this.assertNoGroupIdCollision(entries)
+      this.unmarkRemovedBuiltins(entries.map((entry) => entry.id))
       return { result: entries, changedId: entries.map((entry) => entry.id).join('、') }
     })
   }
@@ -307,12 +322,81 @@ export class CenterRuntime {
   removeServer(id: string): ServerEntry {
     return this.mutateRegistry(() => {
       const entry = this.registry.remove(id)
+      if (entry.transport === 'builtin') {
+        const nextRemoved = Array.from(new Set([...(this.config.removedBuiltins ?? []), entry.id]))
+        this.config = { ...this.config, removedBuiltins: nextRemoved }
+      }
       return { result: entry, changedId: id }
     })
   }
 
+  private unmarkRemovedBuiltins(ids: string[]): void {
+    if (!this.config.removedBuiltins?.length) return
+    const restored = new Set(ids)
+    const remaining = this.config.removedBuiltins.filter((item) => !restored.has(item))
+    if (remaining.length === this.config.removedBuiltins.length) return
+    const next = { ...this.config }
+    if (remaining.length > 0) next.removedBuiltins = remaining
+    else delete next.removedBuiltins
+    this.config = next
+  }
+
   async refreshServer(id: string): Promise<void> {
     await this.discovery.refresh(id)
+  }
+
+  /** 为上游 MCP 发起 OAuth 2.1 + PKCE 授权，返回浏览器授权地址。 */
+  async startServerOAuth(id: string): Promise<{ status: 'AUTHORIZED' | 'REDIRECT'; authUrl?: string }> {
+    const entry = this.registry.get(id)
+    if (!entry) throw new Error(`MCP 不存在：${id}`)
+    if (entry.transport !== 'http' && entry.transport !== 'sse') {
+      throw new Error('仅 http / sse 上游支持 OAuth 授权')
+    }
+    const redirectUrl =
+      entry.auth?.type === 'oauth' && entry.auth.redirectUrl
+        ? entry.auth.redirectUrl
+        : `${this.localApi}/oauth/upstream/callback`
+    const result = await startUpstreamOAuth(entry, redirectUrl, this.oauthTokens)
+    if (result.status === 'AUTHORIZED') {
+      void this.discovery.refresh(id).catch(() => undefined)
+    }
+    return result
+  }
+
+  /** 处理上游 OAuth 回调：根据 state 找回对应 MCP，完成 PKCE 令牌交换并重连发现。 */
+  async completeServerOAuth(state: string, code: string): Promise<{ serverId: string }> {
+    const serverId = this.oauthTokens.findServerByState(state)
+    if (!serverId) throw new Error('无效或已过期的 OAuth state')
+    const entry = this.registry.get(serverId)
+    if (!entry) throw new Error(`MCP 不存在：${serverId}`)
+    const redirectUrl =
+      entry.auth?.type === 'oauth' && entry.auth.redirectUrl
+        ? entry.auth.redirectUrl
+        : `${this.localApi}/oauth/upstream/callback`
+    await finishUpstreamOAuth(entry, code, redirectUrl, this.oauthTokens)
+    this.logger.log({
+      level: 'audit',
+      tool: 'oauth',
+      serverId,
+      operation: 'write',
+      message: `上游 MCP ${serverId} OAuth 授权完成`
+    })
+    void this.discovery.refresh(serverId).catch(() => undefined)
+    return { serverId }
+  }
+
+  /** 清除上游 MCP 保存的 OAuth 令牌与注册信息，并断开当前连接。 */
+  async revokeServerOAuth(id: string): Promise<void> {
+    this.oauthTokens.delete(id)
+    await this.discovery.invalidate(id)
+    this.logger.log({
+      level: 'audit',
+      tool: 'oauth',
+      serverId: id,
+      operation: 'write',
+      message: `已撤销上游 MCP ${id} 的 OAuth 授权`
+    })
+    void this.discovery.refresh(id).catch(() => undefined)
   }
 
   /**
@@ -458,6 +542,98 @@ export class CenterRuntime {
   /** 读取某个插件的配置，核心不假设字段结构。 */
   pluginConfig(name: string): unknown {
     return this.config.plugins[name]
+  }
+
+  /** 查询某个会话内通过审批临时信任的目录列表（按 sessionId 严格隔离）。 */
+  getSessionTrustedRoots(sessionId?: string): string[] {
+    const key = sessionId?.trim() || '__default__'
+    const bucket = this.sessionTrusted.get(key)
+    return bucket ? [...bucket] : []
+  }
+
+  /** 为当前会话添加临时信任目录。 */
+  trustRootForSession(sessionId: string | undefined, dirPath: string): string {
+    const resolved = path.resolve(dirPath)
+    const key = sessionId?.trim() || '__default__'
+    let bucket = this.sessionTrusted.get(key)
+    if (!bucket) {
+      bucket = new Set()
+      this.sessionTrusted.set(key, bucket)
+    }
+    bucket.add(resolved)
+    return resolved
+  }
+
+  /** 会话结束时回收该会话的临时信任目录。 */
+  clearSessionTrustedRoots(sessionId: string): void {
+    this.sessionTrusted.delete(sessionId)
+  }
+
+  /** 将目录永久加入 policy-guard 的授权目录列表（已存在 ro 项时原地升级为 rw）。 */
+  trustRootPermanently(dirPath: string): string {
+    const resolved = path.resolve(dirPath)
+    const current = (this.config.plugins['policy-guard'] ?? {}) as { roots?: { path: string; mode: 'rw' | 'ro' }[] }
+    const existing = Array.isArray(current.roots) ? current.roots : []
+    const matchedIndex = existing.findIndex((item) => path.resolve(item.path) === resolved)
+    if (matchedIndex === -1) {
+      this.updateConfig({
+        plugins: {
+          'policy-guard': {
+            roots: [...existing, { path: resolved, mode: 'rw' }]
+          }
+        }
+      })
+    } else if (existing[matchedIndex].mode !== 'rw') {
+      const upgraded = existing.map((item, idx) => (idx === matchedIndex ? { ...item, mode: 'rw' as const } : item))
+      this.updateConfig({
+        plugins: {
+          'policy-guard': {
+            roots: upgraded
+          }
+        }
+      })
+    }
+    return resolved
+  }
+
+  /** 处理审批决议；允许时可顺带将目标目录加入「本会话信任」或「永久授权目录」。 */
+  resolveApproval(id: string, allowed: boolean, grantRoot?: ApprovalGrantRoot): ApprovalRequest | null {
+    const pending = this.approvals.get(id)
+    if (allowed && grantRoot && pending) {
+      const raw = grantRoot.path?.trim() || pending.targetPath || pending.cwd
+      if (raw) {
+        let dir = path.resolve(raw)
+        try {
+          if (fs.existsSync(dir)) {
+            if (!fs.statSync(dir).isDirectory()) dir = path.dirname(dir)
+          } else if (!grantRoot.path && pending.targetPath) {
+            dir = path.dirname(dir)
+          }
+        } catch {
+          if (!grantRoot.path && pending.targetPath) dir = path.dirname(dir)
+        }
+        if (grantRoot.scope === 'session') {
+          const trusted = this.trustRootForSession(pending.sessionId, dir)
+          this.logger.log({
+            level: 'audit',
+            tool: 'policy-guard',
+            operation: 'write',
+            target: trusted,
+            message: `已将目录加入本会话临时信任：${trusted}`
+          })
+        } else if (grantRoot.scope === 'permanent') {
+          const trusted = this.trustRootPermanently(dir)
+          this.logger.log({
+            level: 'audit',
+            tool: 'policy-guard',
+            operation: 'write',
+            target: trusted,
+            message: `已将目录永久加入授权列表：${trusted}`
+          })
+        }
+      }
+    }
+    return this.approvals.resolve(id, allowed)
   }
 
   /** 只看结论、不触发审批，供 policy_check 这类诊断工具使用。 */
@@ -675,13 +851,21 @@ export class CenterRuntime {
   }
 
   /** 内置工具集需要的依赖：判定、审批、后台任务与状态自述。 */
-  private mcpDeps(): McpDeps {
+  private mcpDeps(serverId = 'center'): McpDeps {
     return {
-      // 被 createBuiltinSources 按源 id 覆盖，这里的值只作为兜底。
-      serverId: 'center',
-      workspace: () => this.config.workspace,
+      serverId,
+      workspace: () => this.pipeline.currentCwd() ?? this.config.workspace,
       shellTimeoutMs: () => this.config.shellTimeoutMs,
       maxOutputChars: () => this.config.maxOutputChars,
+      env: () => {
+        const configured = this.registry.get(serverId)?.env
+        if (!configured || Object.keys(configured).length === 0) return process.env
+        const resolved: NodeJS.ProcessEnv = { ...process.env }
+        for (const [key, value] of Object.entries(configured)) {
+          resolved[key] = expandEnvPlaceholders(value, process.env)
+        }
+        return resolved
+      },
       jobs: this.jobs,
       authorize: async (context) => {
         await this.authorize(context, context.tool ?? 'local')

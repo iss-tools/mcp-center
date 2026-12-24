@@ -2,8 +2,16 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { createBuiltinSources, type McpDeps } from '@iss-ai/mcp-center-core'
-import { filesMcp, gitMcp, shellMcp } from '../src/builtin-mcps.js'
+import {
+  CenterRuntime,
+  builtinDescriptors,
+  createBuiltinSources,
+  defaultConfig,
+  type McpDeps
+} from '@iss-ai/mcp-center-core'
+import { policyGuardPlugin } from '@iss-ai/mcp-center-plugin-policy-guard'
+import { PluginHost } from '@iss-ai/mcp-center-plugin-sdk'
+import { filesMcp, gitMcp, searchMcp, shellMcp } from '../src/builtin-mcps.js'
 
 let tmp: string
 let outside: string
@@ -170,5 +178,33 @@ describe('内置 MCP 适配层授权与安全校验', () => {
     expect(authorize).toHaveBeenLastCalledWith(
       expect.objectContaining({ operation: 'execute', command: 'kill job-1', tool: 'sh_job_kill', serverId: 'shell' })
     )
+  })
+
+  it('searchMcp 通过 policy-guard 网关执行 web_providers 不会被误判为缺少文件路径', async () => {
+    const pluginHost = new PluginHost([policyGuardPlugin])
+    const mcps = [searchMcp]
+    const config = defaultConfig({ host: pluginHost, builtins: builtinDescriptors(mcps) }, tmp)
+    const runtime = new CenterRuntime(config, { pluginHost, mcps })
+    await runtime.start()
+    try {
+      const res = await runtime.gateway.callTool('search__web_providers', {}, undefined, { debug: true })
+      expect(res.isError).toBeFalsy()
+      const text = (res.content[0] as { text: string }).text
+      expect(text).toContain('duckduckgo')
+
+      runtime.updateServer('search', {
+        env: { TAVILY_API_KEY: 'tvly-test-key', MCP_WEB_SEARCH_PROVIDER: 'tavily' }
+      })
+      const after = await runtime.gateway.callTool('search__web_providers', {}, undefined, { debug: true })
+      expect(after.isError).toBeFalsy()
+      const parsed = JSON.parse((after.content[0] as { text: string }).text) as {
+        defaultProvider: string
+        searchProviders: Array<{ id: string; configured: boolean }>
+      }
+      expect(parsed.defaultProvider).toBe('tavily')
+      expect(parsed.searchProviders.find((p) => p.id === 'tavily')?.configured).toBe(true)
+    } finally {
+      runtime.shutdown()
+    }
   })
 })

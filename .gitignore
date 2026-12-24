@@ -10,6 +10,9 @@ out/
 apps/server/public/
 apps/electron/resources/
 apps/electron/release/
+apps/tauri/src-tauri/target/
+apps/tauri/src-tauri/resources/
+apps/tauri/src-tauri/gen/
 *.tsbuildinfo
 *.tgz
 
@@ -18,7 +21,7 @@ apps/electron/release/
 .tmp/
 .archive/
 .pi/
-
+.repos/
 # Environment variables
 .env
 .env.*

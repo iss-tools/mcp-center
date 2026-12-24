@@ -34,14 +34,21 @@ export function registerStateRoutes(router: ApiRouter): void {
   })
 
   router.add('POST', /^\/api\/approvals\/([^/]+)$/, async ({ req, runtime, send }, match) => {
-    const body = await readJsonBody<{ decision?: string }>(req)
+    const body = await readJsonBody<{
+      decision?: string
+      grantRoot?: { scope?: string; path?: string }
+    }>(req)
     const decision = body.decision === 'allow' ? true : body.decision === 'deny' ? false : null
     if (decision === null) {
       send(400, { error: 'decision 必须是 allow 或 deny' })
       return
     }
+    const grantRoot =
+      decision && (body.grantRoot?.scope === 'session' || body.grantRoot?.scope === 'permanent')
+        ? { scope: body.grantRoot.scope as 'session' | 'permanent', path: body.grantRoot.path }
+        : undefined
     const id = decodePathParam(match?.[1], '审批 ID')
-    const result = runtime.approvals.resolve(id, decision)
+    const result = runtime.resolveApproval(id, decision, grantRoot)
     if (!result) {
       send(404, { error: '审批请求不存在或已处理' })
       return

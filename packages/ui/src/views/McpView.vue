@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
-import { Boxes, Info, Pencil, Plug, Plus, RefreshCw, Trash2 } from 'lucide-vue-next'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
+import { Boxes, Info, KeyRound, Pencil, Plug, Plus, RefreshCw, Trash2 } from 'lucide-vue-next'
 import McpDetailModal from '@/components/mcp/McpDetailModal.vue'
 import McpFormModal from '@/components/mcp/McpFormModal.vue'
 import { Button } from '@/components/ui/button'
@@ -18,7 +18,7 @@ import {
   serverTransportLabel,
   serverTransportTone
 } from '@/lib/mcp-status'
-import type { ServerEntry } from '@/types'
+import { getDesktopBridge, type ServerEntry } from '@/types'
 
 const AccessGuide = defineAsyncComponent(() => import('@/components/AccessGuide.vue'))
 
@@ -31,10 +31,6 @@ const enabledCount = computed(() => servers.value.filter((item) => isServerActiv
 
 function visibleTags(entry: ServerEntry): string[] {
   return (entry.tags ?? []).filter((tag) => tag !== 'builtin')
-}
-
-function editable(entry: ServerEntry): boolean {
-  return entry.transport !== 'builtin'
 }
 
 const serverRows = computed(() =>
@@ -77,6 +73,38 @@ async function refreshOne(entry: ServerEntry): Promise<void> {
   }
 }
 
+async function startOAuth(entry: ServerEntry): Promise<void> {
+  busy.value = entry.id
+  notice.value = ''
+  try {
+    const res = await center.api.startServerOAuth(entry.id)
+    if (res.authUrl) {
+      const desktop = getDesktopBridge()
+      if (desktop?.openExternal) await desktop.openExternal(res.authUrl)
+      else window.open(res.authUrl, '_blank', 'noopener,noreferrer')
+    } else {
+      await center.refreshServers()
+    }
+  } catch (cause) {
+    fail(cause, String(cause))
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function revokeOAuth(entry: ServerEntry): Promise<void> {
+  busy.value = entry.id
+  notice.value = ''
+  try {
+    await center.api.revokeServerOAuth(entry.id)
+    await center.refreshServers()
+  } catch (cause) {
+    fail(cause, String(cause))
+  } finally {
+    busy.value = ''
+  }
+}
+
 async function remove(entry: ServerEntry): Promise<void> {
   const ok = confirmDelete(`MCP ${entry.name}`, `/mcp/${entry.id}`)
   if (!ok) return
@@ -107,7 +135,6 @@ function openAdd(): void {
 }
 
 function openEdit(entry: ServerEntry): void {
-  if (!editable(entry)) return
   editingEntry.value = entry
   detailOpen.value = false
   formOpen.value = true
@@ -123,7 +150,20 @@ function openConnect(entry: ServerEntry): void {
   guideOpen.value = true
 }
 
-onMounted(() => void center.refreshServers())
+function onOAuthMessage(event: MessageEvent): void {
+  if (event.data && typeof event.data === 'object' && event.data.type === 'mcp-center-oauth-done') {
+    void center.refreshServers()
+  }
+}
+
+onMounted(() => {
+  void center.refreshServers()
+  window.addEventListener('message', onOAuthMessage)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('message', onOAuthMessage)
+})
 </script>
 
 <template>
@@ -178,6 +218,18 @@ onMounted(() => void center.refreshServers())
               <code class="mono rounded bg-secondary/70 px-1.5 py-0.5 text-[10px] text-muted-foreground">
                 /mcp/{{ entry.id }}
               </code>
+              <span
+                v-if="entry.exitAuth?.mode === 'required'"
+                class="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] text-amber-700"
+              >
+                {{ t('groups.auth.requiredBadge') }}
+              </span>
+              <span
+                v-else-if="entry.exitAuth?.mode === 'none'"
+                class="rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] text-rose-700"
+              >
+                {{ t('groups.auth.noneBadge') }}
+              </span>
               <span class="rounded-full border px-2 py-0.5 text-[10px]" :class="serverStatusTone(entry.state?.status)">
                 {{ serverStatusText(t, entry.state?.status) }}
               </span>
@@ -213,6 +265,25 @@ onMounted(() => void center.refreshServers())
               />
               <span>{{ active ? t('common.enabled') : t('common.disabled') }}</span>
             </label>
+            <Button
+              v-if="entry.auth?.type === 'oauth' || entry.state?.status === 'auth_required'"
+              :variant="entry.state?.status === 'auth_required' ? 'default' : 'outline'"
+              size="sm"
+              :disabled="busy === entry.id"
+              @click="startOAuth(entry)"
+            >
+              <KeyRound class="h-3.5 w-3.5" />
+              {{ entry.state?.status === 'ready' ? t('mcps.auth.reauthorize') : t('mcps.auth.authorize') }}
+            </Button>
+            <Button
+              v-if="entry.auth?.type === 'oauth' && entry.state?.status === 'ready'"
+              variant="outline"
+              size="sm"
+              :disabled="busy === entry.id"
+              @click="revokeOAuth(entry)"
+            >
+              {{ t('mcps.auth.revoke') }}
+            </Button>
             <Button variant="outline" size="sm" @click="openConnect(entry)">
               <Plug class="h-3.5 w-3.5" />
               {{ t('common.connect') }}
@@ -221,13 +292,7 @@ onMounted(() => void center.refreshServers())
               <Info class="h-3.5 w-3.5" />
               {{ t('common.detail') }}
             </Button>
-            <Button
-              v-if="editable(entry)"
-              variant="outline"
-              size="sm"
-              :title="t('mcps.editTooltip')"
-              @click="openEdit(entry)"
-            >
+            <Button variant="outline" size="sm" :title="t('mcps.editTooltip')" @click="openEdit(entry)">
               <Pencil class="h-3.5 w-3.5" />
               {{ t('common.edit') }}
             </Button>

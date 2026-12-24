@@ -1,13 +1,20 @@
 import type { ApiKeyPublic, ApiKeyScope } from './api-key.js'
+import type { OAuthGrantPublic, PendingOAuthAuthorization } from './auth.js'
 import type { CatalogTool as SharedCatalogTool } from './catalog.js'
 import type { AppConfig as SharedAppConfig } from './config.js'
 import type { Endpoint, EndpointNaming, EndpointSummary } from './endpoint.js'
 import type { Decision, Operation } from './policy.js'
-import type { ServerEntry as SharedServerEntry, ServerState } from './registry.js'
+import type { ServerEntry as SharedServerEntry, ServerState, ServerToolFilter } from './registry.js'
 import type { ApprovalRequest, IngressStatus, LogEntry, StatePayload as SharedStatePayload } from './status.js'
 
 export type GuardField = 'operation' | 'command' | 'path'
 export type PathScope = 'inside' | 'outside' | 'readonly'
+export type RootsMode = 'dynamic' | 'strict' | 'unrestricted'
+
+export interface ApprovalGrantRoot {
+  scope: 'session' | 'permanent'
+  path?: string
+}
 
 export interface PolicyMatch {
   mcp?: string[]
@@ -36,6 +43,9 @@ export interface PolicyConfig {
   defaultDecision: Decision
   rules: PolicyRule[]
   roots: PathRoot[]
+  rootsMode: RootsMode
+  trustClientRoots: boolean
+  protectSensitivePaths: boolean
   outsideRoots: Decision
   enforceReadOnlyRoots: boolean
 }
@@ -145,6 +155,23 @@ export interface EndpointToolsPayload {
   tools: ConsoleCatalogTool[]
 }
 
+export type TranslateProvider = 'google' | 'edge' | 'cache' | 'none'
+
+export interface ToolTranslateInput {
+  targetLang: string
+  texts: string[]
+}
+
+export interface ToolTranslateResponse {
+  ok: boolean
+  targetLang: string
+  translations: string[]
+  provider: TranslateProvider
+  cached: number
+  translated: number
+  error?: string
+}
+
 export type ConsoleStatePayload = Omit<SharedStatePayload, 'config' | 'catalog'> & {
   config: ConsoleAppConfig
   catalog: ConsoleCatalogTool[]
@@ -194,15 +221,22 @@ export interface CenterApiEndpoints {
   importServers: string
   serverById: (id: string) => string
   refreshServer: (id: string) => string
+  serverOAuthStart: (id: string) => string
+  serverOAuthRevoke: (id: string) => string
   endpoints: string
   endpointById: (id: string) => string
   rotateEndpointChannel: (id: string) => string
   tools: string
   callTool: string
+  translateTools: string
   evaluatePolicy: string
   policyStats: string
   apiKeys: string
   apiKeyById: (id: string) => string
+  oauthGrants: string
+  oauthGrantById: (id: string) => string
+  oauthPending: string
+  oauthResolvePending: (id: string) => string
   openApiSpec: string
   ws: string
 }
@@ -227,15 +261,22 @@ export const DEFAULT_API_ENDPOINTS: CenterApiEndpoints = {
   importServers: '/api/servers/import',
   serverById: (id) => `/api/servers/${encodeURIComponent(id)}`,
   refreshServer: (id) => `/api/servers/${encodeURIComponent(id)}/refresh`,
+  serverOAuthStart: (id) => `/api/servers/${encodeURIComponent(id)}/oauth/start`,
+  serverOAuthRevoke: (id) => `/api/servers/${encodeURIComponent(id)}/oauth/revoke`,
   endpoints: '/api/endpoints',
   endpointById: (id) => `/api/endpoints/${encodeURIComponent(id)}`,
   rotateEndpointChannel: (id) => `/api/endpoints/${encodeURIComponent(id)}/rotate-channel`,
   tools: '/api/tools',
   callTool: '/api/tools/call',
+  translateTools: '/api/tools/translate',
   evaluatePolicy: '/api/policy/evaluate',
   policyStats: '/api/policy/stats',
   apiKeys: '/api/api-keys',
   apiKeyById: (id) => `/api/api-keys/${encodeURIComponent(id)}`,
+  oauthGrants: '/api/oauth/grants',
+  oauthGrantById: (id) => `/api/oauth/grants/${encodeURIComponent(id)}`,
+  oauthPending: '/api/oauth/pending',
+  oauthResolvePending: (id) => `/api/oauth/pending/${encodeURIComponent(id)}`,
   openApiSpec: '/api/v1/openapi.json',
   ws: '/ws'
 }
@@ -278,12 +319,16 @@ export interface ConsoleApiKeyCreateInput {
   name: string
   scopes: ApiKeyScope[]
   endpoints?: string[]
+  tools?: ServerToolFilter
+  expiresAt?: string
 }
 
 export interface ConsoleApiKeyUpdateInput {
   name?: string
   scopes?: ApiKeyScope[]
   endpoints?: string[] | null
+  tools?: ServerToolFilter | null
+  expiresAt?: string | null
   enabled?: boolean
 }
 
@@ -322,7 +367,7 @@ export interface CenterApi {
   getState: () => Promise<ConsoleStatePayload>
   getApprovals: () => Promise<{ pending: ApprovalRequest[]; history: ApprovalRequest[] }>
   saveConfig: (patch: Partial<ConsoleAppConfig>) => Promise<SaveConfigResponse>
-  resolveApproval: (id: string, decision: 'allow' | 'deny') => Promise<CenterOkResponse>
+  resolveApproval: (id: string, decision: 'allow' | 'deny', grantRoot?: ApprovalGrantRoot) => Promise<CenterOkResponse>
   relayAction: (action: 'connect' | 'disconnect' | 'reconnect') => Promise<CenterOkResponse>
   rotateChannel: () => Promise<{ ok: boolean; channel: string }>
   localRelayAction: (action: 'start' | 'stop') => Promise<{ ok: boolean; localRelay: { lastError?: string } }>
@@ -343,18 +388,28 @@ export interface CenterApi {
   updateServer: (id: string, patch: Record<string, unknown>) => Promise<CenterOkResponse>
   removeServer: (id: string) => Promise<CenterOkResponse>
   refreshServer: (id: string) => Promise<CenterOkResponse>
+  startServerOAuth: (id: string) => Promise<{ ok: boolean; authUrl?: string; status?: string }>
+  revokeServerOAuth: (id: string) => Promise<CenterOkResponse>
   addEndpoint: (input: Record<string, unknown>) => Promise<CenterOkResponse>
   updateEndpoint: (id: string, patch: Record<string, unknown>) => Promise<CenterOkResponse>
   rotateEndpointChannel: (id: string) => Promise<CenterOkResponse>
   removeEndpoint: (id: string) => Promise<CenterOkResponse>
   endpointTools: (endpointId: string) => Promise<EndpointToolsPayload>
   callTool: (input: ToolCallInput, requestOptions?: { signal?: AbortSignal }) => Promise<ToolCallResponse>
+  translateTools: (
+    input: ToolTranslateInput,
+    requestOptions?: { signal?: AbortSignal }
+  ) => Promise<ToolTranslateResponse>
   evaluatePolicy: (input: PolicyEvaluateInput) => Promise<PolicyExplain>
   policyStats: () => Promise<{ window: number; rules: PolicyStat[] }>
   listApiKeys: () => Promise<{ apiKeys: ApiKeyPublic[] }>
   createApiKey: (input: ConsoleApiKeyCreateInput) => Promise<{ ok: boolean; key: ApiKeyPublic; token: string }>
   updateApiKey: (id: string, patch: ConsoleApiKeyUpdateInput) => Promise<{ ok: boolean; key: ApiKeyPublic }>
   removeApiKey: (id: string) => Promise<{ ok: boolean; key: ApiKeyPublic }>
+  listOAuthGrants: () => Promise<{ grants: OAuthGrantPublic[] }>
+  revokeOAuthGrant: (id: string) => Promise<CenterOkResponse>
+  listPendingOAuth: () => Promise<{ pending: PendingOAuthAuthorization[] }>
+  resolvePendingOAuth: (id: string, decision: 'approve' | 'deny') => Promise<CenterOkResponse>
   getOpenApiSpec: <T = Record<string, unknown>>() => Promise<T>
 }
 

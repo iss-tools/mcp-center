@@ -424,3 +424,110 @@ describe('配置归一化', () => {
     expect(normalized.rules).toEqual([])
   })
 })
+
+describe('动态工作区与敏感目录保护', () => {
+  it('dynamic 模式下本地客户端上报的 clientRoots 自动信任，远端调用不自动信任', () => {
+    const config = configWith({ rootsMode: 'dynamic', trustClientRoots: true, outsideRoots: 'deny' })
+    const target = path.join(outside, 'secret.txt')
+
+    // 本地客户端申报了 outside 作为根目录 -> 放行
+    expect(
+      evaluatePolicy(
+        config,
+        builtin({ operation: 'read', targetPath: target, clientSource: 'local', clientRoots: [outside] })
+      ).decision
+    ).toBe('allow')
+
+    // 远端（中继）客户端即使申报了 clientRoots 也不自动信任 -> 仍按 outsideRoots 拒绝
+    expect(
+      evaluatePolicy(
+        config,
+        builtin({ operation: 'read', targetPath: target, clientSource: 'remote', clientRoots: [outside] })
+      ).decision
+    ).toBe('deny')
+
+    // 关闭 trustClientRoots 后，本地也不再自动信任 clientRoots
+    const noTrust = configWith({ rootsMode: 'dynamic', trustClientRoots: false, outsideRoots: 'deny' })
+    expect(
+      evaluatePolicy(
+        noTrust,
+        builtin({ operation: 'read', targetPath: target, clientSource: 'local', clientRoots: [outside] })
+      ).decision
+    ).toBe('deny')
+  })
+
+  it('strict 模式忽略 clientRoots，但尊重会话级临时信任目录', () => {
+    const config = configWith({ rootsMode: 'strict', trustClientRoots: true, outsideRoots: 'deny' })
+    const target = path.join(outside, 'secret.txt')
+
+    expect(
+      evaluatePolicy(
+        config,
+        builtin({ operation: 'read', targetPath: target, clientSource: 'local', clientRoots: [outside] })
+      ).decision
+    ).toBe('deny')
+
+    expect(
+      evaluatePolicy(
+        config,
+        builtin({ operation: 'read', targetPath: target, clientSource: 'local', sessionTrustedRoots: [outside] })
+      ).decision
+    ).toBe('allow')
+  })
+
+  it('unrestricted 模式允许任意非敏感路径，但仍遵守 ro 根和敏感目录保护', () => {
+    const config = configWith({
+      rootsMode: 'unrestricted',
+      protectSensitivePaths: true,
+      roots: [{ path: path.join(tmp, 'readonly'), mode: 'ro' }]
+    })
+
+    // 任意普通外部目录放行
+    expect(
+      evaluatePolicy(config, builtin({ operation: 'write', targetPath: path.join(outside, 'a.txt') })).decision
+    ).toBe('allow')
+    // ro 根依然禁止写入
+    expect(
+      evaluatePolicy(config, builtin({ operation: 'write', targetPath: path.join(tmp, 'readonly/a.txt') })).decision
+    ).toBe('deny')
+    // 敏感路径依然禁止
+    expect(
+      evaluatePolicy(config, builtin({ operation: 'read', targetPath: path.join(os.homedir(), '.ssh/id_rsa') }))
+        .decision
+    ).toBe('deny')
+  })
+
+  it('protectSensitivePaths 拦截凭据目录读写与系统目录写入，并允许显式 roots 覆盖', () => {
+    const sshFile = path.join(os.homedir(), '.ssh/id_rsa')
+    const config = configWith({ rootsMode: 'dynamic', protectSensitivePaths: true })
+
+    // 即使本地客户端把家目录申报为 clientRoot，~/.ssh 依然拒绝
+    expect(
+      evaluatePolicy(
+        config,
+        builtin({ operation: 'read', targetPath: sshFile, clientSource: 'local', clientRoots: [os.homedir()] })
+      ).decision
+    ).toBe('deny')
+
+    // /etc/hosts 写入被敏感目录保护拦截，读取仍由 outsideRoots 决定
+    expect(evaluatePolicy(config, builtin({ operation: 'write', targetPath: '/etc/hosts' })).decision).toBe('deny')
+    expect(evaluatePolicy(config, builtin({ operation: 'read', targetPath: '/etc/hosts' })).decision).toBe('ask')
+
+    // 关闭 protectSensitivePaths 后，clientRoots 覆盖 ~/.ssh 时可放行
+    const unprotected = configWith({ rootsMode: 'dynamic', protectSensitivePaths: false })
+    expect(
+      evaluatePolicy(
+        unprotected,
+        builtin({ operation: 'read', targetPath: sshFile, clientSource: 'local', clientRoots: [os.homedir()] })
+      ).decision
+    ).toBe('allow')
+
+    // 显式在 config.roots 中授权 ~/.ssh 目录时，允许按授权根访问
+    const explicit = configWith({
+      rootsMode: 'strict',
+      protectSensitivePaths: true,
+      roots: [{ path: path.join(os.homedir(), '.ssh'), mode: 'ro' }]
+    })
+    expect(evaluatePolicy(explicit, builtin({ operation: 'read', targetPath: sshFile })).decision).toBe('allow')
+  })
+})

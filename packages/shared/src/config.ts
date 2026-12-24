@@ -101,6 +101,8 @@ export interface AppConfig {
   maxOutputChars: number
   /** 已注册的源；`builtin` 由本机工具集提供，其余为 stdio / http / sse。 */
   servers: ServerEntry[]
+  /** 用户手动移除的内置 MCP id，避免后续启动时自动补回。 */
+  removedBuiltins?: string[]
   /** 对外出口：每个出口是一份「哪些源的哪些工具」的视图。 */
   endpoints: Endpoint[]
   /** Public entrance in front of the relay (tunnel, frp, reverse proxy...). */

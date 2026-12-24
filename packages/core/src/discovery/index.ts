@@ -9,7 +9,13 @@ import {
 } from '@iss-ai/mcp-center-shared'
 import type { LogInput } from '../audit/logger.js'
 import { DEFAULT_TIMEOUT_MS } from '../registry/normalize.js'
-import { createUpstream, type Upstream, type UpstreamDeps, type UpstreamTool } from '../upstream/index.js'
+import {
+  createUpstream,
+  isUnauthorizedError,
+  type Upstream,
+  type UpstreamDeps,
+  type UpstreamTool
+} from '../upstream/index.js'
 
 export interface DiscoveryDeps extends UpstreamDeps {
   /** 每次现取注册项，避免发现模块持有过期的配置快照。 */
@@ -199,7 +205,9 @@ export class Discovery {
     const task = (async () => {
       const upstream = createUpstream(entry, {
         builtin: this.deps.builtin,
-        defaultTimeoutMs: this.deps.defaultTimeoutMs
+        defaultTimeoutMs: this.deps.defaultTimeoutMs,
+        oauthStore: this.deps.oauthStore,
+        oauthRedirectUrl: this.deps.oauthRedirectUrl
       })
       try {
         this.watchToolsChanged(upstream)
@@ -220,7 +228,8 @@ export class Discovery {
           status: 'ready',
           toolCount: tools.length,
           lastConnectedAt: new Date().toISOString(),
-          lastError: undefined
+          lastError: undefined,
+          authUrl: undefined
         })
         this.deps.onChange()
         return upstream
@@ -230,10 +239,17 @@ export class Discovery {
           this.upstreams.delete(entry.id)
         }
         if (this.generationOf(entry.id) === gen) {
+          const authRequired = isUnauthorizedError(error)
+          const authUrl = authRequired ? this.deps.oauthStore?.get(entry.id)?.lastAuthUrl : undefined
           this.setState(entry.id, {
-            status: 'error',
+            status: authRequired ? 'auth_required' : 'error',
             toolCount: 0,
-            lastError: error instanceof Error ? error.message : String(error),
+            lastError: authRequired
+              ? '需要完成 OAuth 授权后才能连接'
+              : error instanceof Error
+                ? error.message
+                : String(error),
+            authUrl,
             lastRefreshAt: new Date().toISOString()
           })
           this.deps.onChange()
@@ -334,7 +350,9 @@ export class Discovery {
     try {
       upstream = createUpstream(entry, {
         builtin: this.deps.builtin,
-        defaultTimeoutMs: this.deps.defaultTimeoutMs
+        defaultTimeoutMs: this.deps.defaultTimeoutMs,
+        oauthStore: this.deps.oauthStore,
+        oauthRedirectUrl: this.deps.oauthRedirectUrl
       })
       this.watchToolsChanged(upstream)
       const tools = await upstream.listTools(AbortSignal.timeout(this.timeoutOf(entry)))
@@ -355,6 +373,7 @@ export class Discovery {
         status: 'ready',
         toolCount: tools.length,
         lastError: undefined,
+        authUrl: undefined,
         lastConnectedAt: new Date().toISOString(),
         lastRefreshAt: new Date().toISOString(),
         latencyMs
@@ -376,11 +395,18 @@ export class Discovery {
       if (this.generationOf(id) !== gen) {
         return this.stateOrIdle(entry)
       }
-      const message = error instanceof Error ? error.message : String(error)
+      const authRequired = isUnauthorizedError(error)
+      const authUrl = authRequired ? this.deps.oauthStore?.get(id)?.lastAuthUrl : undefined
+      const message = authRequired
+        ? '需要完成 OAuth 授权后才能连接'
+        : error instanceof Error
+          ? error.message
+          : String(error)
       const state = this.setState(id, {
-        status: 'error',
+        status: authRequired ? 'auth_required' : 'error',
         toolCount: 0,
         lastError: message,
+        authUrl,
         lastRefreshAt: new Date().toISOString()
       })
       this.deps.log({
@@ -388,7 +414,7 @@ export class Discovery {
         tool: 'system',
         serverId: id,
         operation: 'read',
-        message: `MCP ${id} 发现失败：${message}`
+        message: authRequired ? `MCP ${id} 需要完成 OAuth 授权` : `MCP ${id} 发现失败：${message}`
       })
       this.deps.onChange()
       return state
@@ -432,6 +458,7 @@ export class Discovery {
       cwd: entry.cwd,
       url: entry.url,
       headers: entry.headers,
+      auth: entry.auth,
       timeoutMs: entry.timeoutMs,
       enabled: entry.enabled
     })

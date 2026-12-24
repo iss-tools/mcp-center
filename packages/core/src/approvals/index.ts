@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import type { ApprovalRequest } from '@iss-ai/mcp-center-shared'
+import type { ApprovalRequest, PrincipalSummary } from '@iss-ai/mcp-center-shared'
 
 export interface ApprovalInput {
   tool: string
@@ -11,6 +11,9 @@ export interface ApprovalInput {
   targetPath?: string
   arguments?: Record<string, unknown>
   ruleId?: string
+  clientSource?: 'local' | 'remote'
+  sessionId?: string
+  principal?: PrincipalSummary
 }
 
 interface PendingApproval {
@@ -42,7 +45,10 @@ export class ApprovalQueue {
       targetPath: input.targetPath,
       arguments: input.arguments,
       reason: input.reason,
-      ruleId: input.ruleId
+      ruleId: input.ruleId,
+      clientSource: input.clientSource,
+      sessionId: input.sessionId,
+      principal: input.principal
     }
 
     const wait = new Promise<boolean>((resolve) => {
@@ -62,6 +68,10 @@ export class ApprovalQueue {
     }
 
     return { approval, wait }
+  }
+
+  get(id: string): ApprovalRequest | undefined {
+    return this.pending.get(id)?.request
   }
 
   resolve(id: string, allowed: boolean): ApprovalRequest | null {

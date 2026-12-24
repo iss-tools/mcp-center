@@ -1,9 +1,12 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { ServerEntry, ServerTransport, UpstreamPrompt, UpstreamResource } from '@iss-ai/mcp-center-shared'
 import type { McpProvider } from '@iss-ai/mcp-center-mcp-kit'
+import type { OAuthTokenStore } from './auth.js'
 import { HttpUpstream } from './http.js'
 import { LocalUpstream } from './local.js'
 import { StdioUpstream } from './stdio.js'
+
+export * from './auth.js'
 
 /** 上游报出的一个工具；`inputSchema` 是原样透传的 JSON Schema。 */
 export interface UpstreamTool {
@@ -48,6 +51,10 @@ export interface UpstreamDeps {
   builtin(id: string): McpProvider | undefined
   /** 未单独配置超时的 MCP 使用的系统默认超时（ms）。 */
   defaultTimeoutMs?: () => number
+  /** 上游 OAuth 2.1 令牌与客户端信息存储。 */
+  oauthStore?: OAuthTokenStore
+  /** 上游 OAuth 回调地址提供器。 */
+  oauthRedirectUrl?: () => string
 }
 
 export function createUpstream(entry: ServerEntry, deps: UpstreamDeps): Upstream {
@@ -61,7 +68,7 @@ export function createUpstream(entry: ServerEntry, deps: UpstreamDeps): Upstream
       return new StdioUpstream(entry, deps.defaultTimeoutMs)
     case 'http':
     case 'sse':
-      return new HttpUpstream(entry, deps.defaultTimeoutMs)
+      return new HttpUpstream(entry, deps.defaultTimeoutMs, deps.oauthStore, deps.oauthRedirectUrl)
     default:
       throw new Error(`不支持的传输方式：${String((entry as ServerEntry).transport)}`)
   }

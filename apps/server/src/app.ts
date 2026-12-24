@@ -7,6 +7,7 @@ import {
   createFileConfigStore,
   defaultConfig,
   loadConfig,
+  mergeNewBuiltins,
   normalizeConfig,
   type AuditStore,
   type CommandStore,
@@ -94,7 +95,14 @@ export async function startMcpCenter(options: McpCenterOptions = {}): Promise<Mc
       await activeStore.save(fallback)
       base = fallback
     } else {
-      base = normalizeConfig(loaded, fallback, configContext)
+      const normalized = normalizeConfig(loaded, fallback, configContext)
+      const merged = mergeNewBuiltins(normalized.servers, configContext.builtins, normalized.removedBuiltins)
+      if (merged.added.length > 0) {
+        base = { ...normalized, servers: merged.servers, updatedAt: new Date().toISOString() }
+        await activeStore.save(base)
+      } else {
+        base = normalized
+      }
     }
   } else {
     base = loadConfig(configContext)

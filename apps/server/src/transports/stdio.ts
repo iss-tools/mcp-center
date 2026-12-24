@@ -11,7 +11,10 @@ import { createGatewayServer } from '../mcp/gateway-server.js'
  * 不传时是全量——和 `--no-stdio` 之外「什么都不配」的默认行为一致。
  */
 export async function connectStdio(runtime: CenterRuntime, endpointId?: string): Promise<Server> {
-  const server = createGatewayServer(runtime, endpointId ? () => runtime.viewOf(endpointId) : undefined)
+  const server = createGatewayServer(runtime, endpointId ? () => runtime.viewOf(endpointId) : undefined, {
+    clientSource: 'local',
+    sessionId: `stdio:${endpointId ?? 'all'}`
+  })
   await server.connect(new StdioServerTransport())
   return server
 }

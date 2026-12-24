@@ -1,5 +1,6 @@
 export * from './api-key.js'
 export * from './audit.js'
+export * from './auth.js'
 export * from './catalog.js'
 export * from './config.js'
 export * from './control.js'

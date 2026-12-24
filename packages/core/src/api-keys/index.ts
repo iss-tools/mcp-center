@@ -1,7 +1,10 @@
 import crypto from 'node:crypto'
 import {
+  isApiKeyExpired,
   normalizeApiKeyEndpoints,
+  normalizeApiKeyExpiresAt,
   normalizeApiKeyScopes,
+  normalizeApiKeyTools,
   toPublicApiKey,
   type ApiKeyPublic,
   type ApiKeyRecord,
@@ -12,12 +15,16 @@ export interface CreateApiKeyInput {
   name?: unknown
   scopes?: unknown
   endpoints?: unknown
+  tools?: unknown
+  expiresAt?: unknown
 }
 
 export interface UpdateApiKeyInput {
   name?: unknown
   scopes?: unknown
   endpoints?: unknown
+  tools?: unknown
+  expiresAt?: unknown
   enabled?: unknown
 }
 
@@ -38,12 +45,17 @@ function safeEqualHex(a: string, b: string): boolean {
   }
 }
 
-export function verifyApiKeyToken(token: string, records: readonly ApiKeyRecord[]): ApiKeyRecord | null {
+export function verifyApiKeyToken(
+  token: string,
+  records: readonly ApiKeyRecord[],
+  now = Date.now()
+): ApiKeyRecord | null {
   const trimmed = token.trim()
   if (!trimmed) return null
   const digest = hashApiKeyToken(trimmed)
   for (const record of records) {
     if (!record.enabled) continue
+    if (isApiKeyExpired(record, now)) continue
     if (safeEqualHex(record.tokenHash, digest)) return record
   }
   return null
@@ -59,6 +71,8 @@ export function createApiKeyRecord(
 
   const scopes: ApiKeyScope[] = normalizeApiKeyScopes(input.scopes, ['invoke', 'read'])
   const endpoints = normalizeApiKeyEndpoints(input.endpoints)
+  const tools = normalizeApiKeyTools(input.tools)
+  const expiresAt = normalizeApiKeyExpiresAt(input.expiresAt)
   const token = generateApiKeyToken()
   const record: ApiKeyRecord = {
     id: crypto.randomUUID(),
@@ -67,6 +81,8 @@ export function createApiKeyRecord(
     tokenHash: hashApiKeyToken(token),
     scopes,
     ...(endpoints ? { endpoints } : {}),
+    ...(tools ? { tools } : {}),
+    ...(expiresAt ? { expiresAt } : {}),
     enabled: true,
     createdAt: new Date().toISOString()
   }
@@ -104,6 +120,17 @@ export function updateApiKeyRecord(
     endpoints = patch.endpoints === null ? undefined : normalizeApiKeyEndpoints(patch.endpoints)
   }
 
+  let tools = current.tools
+  if (Object.prototype.hasOwnProperty.call(patch, 'tools')) {
+    tools = patch.tools === null ? undefined : normalizeApiKeyTools(patch.tools)
+  }
+
+  let expiresAt = current.expiresAt
+  if (Object.prototype.hasOwnProperty.call(patch, 'expiresAt')) {
+    expiresAt =
+      patch.expiresAt === null || patch.expiresAt === '' ? undefined : normalizeApiKeyExpiresAt(patch.expiresAt)
+  }
+
   const enabled = typeof patch.enabled === 'boolean' ? patch.enabled : current.enabled
 
   const next: ApiKeyRecord = {
@@ -114,6 +141,10 @@ export function updateApiKeyRecord(
   }
   if (endpoints) next.endpoints = endpoints
   else delete next.endpoints
+  if (tools) next.tools = tools
+  else delete next.tools
+  if (expiresAt) next.expiresAt = expiresAt
+  else delete next.expiresAt
 
   const apiKeys = existing.map((item, idx) => (idx === index ? next : item))
   return { record: next, key: toPublicApiKey(next), apiKeys }

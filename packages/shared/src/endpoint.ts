@@ -1,5 +1,8 @@
+import { normalizeEndpointAuth, type EndpointAuthConfig, type EndpointAuthMode } from './auth.js'
 import type { ServerEntry, ServerToolFilter } from './registry.js'
 import { matchesToolPattern, qualifyTool } from './tool-name.js'
+
+export type { EndpointAuthConfig, EndpointAuthMode }
 
 /**
  * 出口：一份「哪些源的哪些工具」的视图。
@@ -45,6 +48,8 @@ export interface Endpoint {
   transports: EndpointTransport[]
   /** 分组专属中继凭证（channel）；留空则沿用全局 channel，设置后仅限访问本分组。 */
   channel?: string
+  /** HTTP 出口认证策略；省略时按 `local-open` 生效。 */
+  auth?: EndpointAuthConfig
   enabled: boolean
   createdAt: string
   updatedAt: string
@@ -56,6 +61,15 @@ export type EndpointInput = Partial<Omit<Endpoint, 'createdAt' | 'updatedAt'>> &
 
 const TRANSPORTS: readonly EndpointTransport[] = ['stdio', 'http', 'relay']
 const NAMINGS: readonly EndpointNaming[] = ['auto', 'qualified', 'flat']
+const AUTH_MODES: readonly EndpointAuthMode[] = ['local-open', 'required', 'none']
+
+export function effectiveEndpointAuth(endpoint?: Pick<Endpoint, 'auth'>): Required<EndpointAuthConfig> {
+  const mode = endpoint?.auth?.mode && AUTH_MODES.includes(endpoint.auth.mode) ? endpoint.auth.mode : 'local-open'
+  return {
+    mode,
+    allowOAuth: endpoint?.auth?.allowOAuth !== false
+  }
+}
 
 function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
@@ -143,6 +157,8 @@ export function normalizeEndpoint(input: unknown, previous?: Endpoint): Endpoint
     }
   }
 
+  const auth = given('auth') ? normalizeEndpointAuth((raw as { auth?: unknown }).auth, previous?.auth) : previous?.auth
+
   return {
     id,
     name: text(raw.name) ?? previous?.name ?? id,
@@ -152,6 +168,7 @@ export function normalizeEndpoint(input: unknown, previous?: Endpoint): Endpoint
     naming,
     transports,
     ...(channel ? { channel } : {}),
+    ...(auth ? { auth } : {}),
     enabled: typeof raw.enabled === 'boolean' ? raw.enabled : (previous?.enabled ?? true),
     createdAt: previous?.createdAt ?? now,
     updatedAt: now
@@ -235,6 +252,8 @@ export interface EndpointSummary {
   transports: EndpointTransport[]
   /** 分组专属中继凭证；未开启独立凭证时为空。 */
   channel?: string
+  /** 出口认证策略。 */
+  auth?: EndpointAuthConfig
   /** 出口级工具过滤规则，供控制台回显与编辑。 */
   tools?: ServerToolFilter
   toolCount: number
@@ -259,6 +278,7 @@ export function serverEndpoint(entry: ServerEntry): Endpoint {
     sources: [entry.id],
     naming: 'flat',
     transports: ['http'],
+    ...(entry.exitAuth ? { auth: entry.exitAuth } : {}),
     // 只有「启用且暴露」的 MCP 才该有可用的地址；否则地址存在但点开是 404。
     enabled: entry.enabled && entry.expose,
     createdAt: entry.createdAt,

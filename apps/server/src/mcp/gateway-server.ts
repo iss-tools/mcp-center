@@ -1,5 +1,11 @@
+import { fileURLToPath } from 'node:url'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+  RootsListChangedNotificationSchema
+} from '@modelcontextprotocol/sdk/types.js'
+import type { AuthPrincipal } from '@iss-ai/mcp-center-shared'
 import { VERSION } from '@iss-ai/mcp-center-shared/node'
 import type { CenterRuntime, ToolView } from '@iss-ai/mcp-center-core'
 
@@ -12,8 +18,23 @@ import type { CenterRuntime, ToolView } from '@iss-ai/mcp-center-core'
  */
 export type ViewProvider = ToolView | (() => ToolView | undefined)
 
+export interface GatewayServerOptions {
+  /** 调用来源：本机（stdio / 127.0.0.1 HTTP）或远端（中继 / 公网）。 */
+  clientSource?: 'local' | 'remote'
+  /** 会话标识，支持延迟求值（例如 HTTP transport 在 initialize 时才生成 sessionId）。 */
+  sessionId?: string | (() => string | undefined)
+  /** 客户端通过请求头或查询参数显式附带的初始工作区目录。 */
+  initialRoots?: string[]
+  /** 认证通过后的调用主体，用于按凭证过滤工具与审计。 */
+  principal?: AuthPrincipal
+}
+
 function resolveView(view?: ViewProvider): ToolView | undefined {
   return typeof view === 'function' ? view() : view
+}
+
+function resolveSessionId(sessionId?: string | (() => string | undefined)): string | undefined {
+  return typeof sessionId === 'function' ? sessionId() : sessionId
 }
 
 /**
@@ -22,13 +43,21 @@ function resolveView(view?: ViewProvider): ToolView | undefined {
  * 用低层 `Server` 而不是 `McpServer`：上游的 `inputSchema` 是 JSON Schema，
  * 网关直接透传，不经过 zod 中转，避免二次转换改变参数约束。
  *
- * `view` 决定这个端点看到哪些工具：不传就是全量（控制台与调试用），
- * 传了就按出口投影——单源出口的工具名不带前缀，多源出口保留 `serverId__tool`。
+ * 同时支持 MCP 协议原生的 `roots/list` + `notifications/roots/list_changed`：
+ * 客户端连接后自动拉取其声明的工作区目录，按会话传给网关与策略插件。
  */
-export function createGatewayServer(runtime: CenterRuntime, provider?: ViewProvider): Server {
+export function createGatewayServer(
+  runtime: CenterRuntime,
+  provider?: ViewProvider,
+  options?: GatewayServerOptions
+): Server {
   const initial = resolveView(provider)
   /** 每次请求都重新问一遍；getter 返回 undefined 时退回创建时的视图。 */
   const fresh = (): ToolView | undefined => resolveView(provider) ?? initial
+
+  const initialRoots = (options?.initialRoots ?? []).map((dir) => dir.trim()).filter(Boolean)
+  let clientRoots: string[] = []
+  let pendingRootsSync: Promise<void> | null = null
 
   const view = initial
   const naming = view
@@ -53,8 +82,49 @@ export function createGatewayServer(runtime: CenterRuntime, provider?: ViewProvi
     }
   )
 
+  function syncClientRoots(): Promise<void> {
+    if (!server.getClientCapabilities()?.roots) return Promise.resolve()
+    const run = async (): Promise<void> => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        const timeout = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('roots/list timeout')), 2_000)
+          timer.unref?.()
+        })
+        const response = await Promise.race([server.listRoots(), timeout])
+        const parsed: string[] = []
+        for (const root of response.roots ?? []) {
+          if (!root?.uri || !root.uri.startsWith('file://')) continue
+          try {
+            parsed.push(fileURLToPath(root.uri))
+          } catch {
+            // 忽略非法 file:// URI
+          }
+        }
+        clientRoots = parsed
+      } catch {
+        // 部分客户端声明了 roots 能力但未实现或响应超时，保持已有值不中断会话
+      } finally {
+        if (timer) clearTimeout(timer)
+      }
+    }
+    const task = run().finally(() => {
+      if (pendingRootsSync === task) pendingRootsSync = null
+    })
+    pendingRootsSync = task
+    return task
+  }
+
+  server.oninitialized = () => {
+    void syncClientRoots()
+  }
+
+  server.setNotificationHandler(RootsListChangedNotificationSchema, async () => {
+    await syncClientRoots()
+  })
+
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: runtime.gateway.listTools(fresh()).map((tool) => ({
+    tools: runtime.gateway.listTools(fresh(), options?.principal).map((tool) => ({
       name: tool.qualified,
       description: tool.description,
       inputSchema: tool.inputSchema as { type: 'object' } & Record<string, unknown>,
@@ -63,8 +133,16 @@ export function createGatewayServer(runtime: CenterRuntime, provider?: ViewProvi
   }))
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    if (pendingRootsSync) await pendingRootsSync
     const args = (request.params.arguments ?? {}) as Record<string, unknown>
-    return runtime.gateway.callTool(request.params.name, args, fresh())
+    const effectiveRoots = clientRoots.length > 0 ? clientRoots : initialRoots
+    return runtime.gateway.callTool(request.params.name, args, fresh(), {
+      clientSource: options?.clientSource,
+      sessionId: resolveSessionId(options?.sessionId),
+      clientRoots: effectiveRoots.length > 0 ? effectiveRoots : undefined,
+      cwd: effectiveRoots[0],
+      principal: options?.principal
+    })
   })
 
   return server

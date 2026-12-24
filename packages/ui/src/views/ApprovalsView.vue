@@ -153,7 +153,7 @@ function toggleHistory(id: string): void {
 
           <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p class="mono min-w-0 truncate text-[10px] text-muted-foreground">cwd: {{ item.cwd }}</p>
-            <div class="flex gap-2">
+            <div class="flex flex-wrap gap-2">
               <Button
                 variant="outline"
                 size="sm"
@@ -163,6 +163,24 @@ function toggleHistory(id: string): void {
               >
                 <X class="h-3.5 w-3.5" />
                 {{ t('approvals.deny') }}
+              </Button>
+              <Button
+                v-if="item.targetPath"
+                variant="outline"
+                size="sm"
+                :disabled="center.busy.value"
+                @click="center.resolveApproval(item.id, 'allow', { scope: 'session' })"
+              >
+                {{ t('approvals.trustSessionDir') }}
+              </Button>
+              <Button
+                v-if="item.targetPath"
+                variant="outline"
+                size="sm"
+                :disabled="center.busy.value"
+                @click="center.resolveApproval(item.id, 'allow', { scope: 'permanent' })"
+              >
+                {{ t('approvals.trustPermanentDir') }}
               </Button>
               <Button size="sm" :disabled="center.busy.value" @click="center.resolveApproval(item.id, 'allow')">
                 <Check class="h-3.5 w-3.5" />

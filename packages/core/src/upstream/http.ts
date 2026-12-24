@@ -5,6 +5,7 @@ import { ToolListChangedNotificationSchema, type CallToolResult } from '@modelco
 import type { ServerEntry, ServerTransport, UpstreamPrompt, UpstreamResource } from '@iss-ai/mcp-center-shared'
 import { VERSION } from '@iss-ai/mcp-center-shared/node'
 import { DEFAULT_TIMEOUT_MS } from '../registry/normalize.js'
+import { FileOAuthClientProvider, resolveUpstreamHeaders, resolveUpstreamUrl, type OAuthTokenStore } from './auth.js'
 import type { Upstream, UpstreamTool } from './index.js'
 import { readPrompts, readResources } from './introspect.js'
 
@@ -29,7 +30,9 @@ export class HttpUpstream implements Upstream {
 
   constructor(
     private readonly entry: ServerEntry,
-    private readonly defaultTimeoutMs: () => number = () => DEFAULT_TIMEOUT_MS
+    private readonly defaultTimeoutMs: () => number = () => DEFAULT_TIMEOUT_MS,
+    private readonly oauthStore?: OAuthTokenStore,
+    private readonly oauthRedirectUrl?: () => string
   ) {
     this.transport = entry.transport
   }
@@ -47,15 +50,31 @@ export class HttpUpstream implements Upstream {
     if (this.session) return this.session
     if (this.connecting) return this.connecting
 
-    const url = this.entry.url
-    if (!url) throw new Error(`MCP ${this.entry.id} 缺少 url`)
+    if (!this.entry.url) throw new Error(`MCP ${this.entry.id} 缺少 url`)
 
     this.connecting = (async () => {
-      const options = { requestInit: { headers: this.entry.headers } }
+      const targetUrl = resolveUpstreamUrl(this.entry)
+      const headers = resolveUpstreamHeaders(this.entry)
+      const redirectUrl =
+        this.entry.auth?.type === 'oauth' ? (this.entry.auth.redirectUrl ?? this.oauthRedirectUrl?.()) : undefined
+      const authProvider =
+        this.entry.auth?.type === 'oauth' && this.oauthStore && redirectUrl
+          ? new FileOAuthClientProvider({
+              serverId: this.entry.id,
+              serverName: this.entry.name,
+              auth: this.entry.auth,
+              redirectUrl,
+              store: this.oauthStore
+            })
+          : undefined
+      const options = {
+        ...(headers ? { requestInit: { headers } } : {}),
+        ...(authProvider ? { authProvider } : {})
+      }
       const transport =
         this.entry.transport === 'sse'
-          ? new SSEClientTransport(new URL(url), options)
-          : new StreamableHTTPClientTransport(new URL(url), options)
+          ? new SSEClientTransport(targetUrl, options)
+          : new StreamableHTTPClientTransport(targetUrl, options)
       const client = new Client({ name: 'mcp-center', version: VERSION })
       client.onclose = () => {
         if (this.session === client) this.session = undefined

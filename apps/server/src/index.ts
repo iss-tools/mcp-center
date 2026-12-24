@@ -7,7 +7,7 @@ export {
   type CommandStore,
   type ConfigStore
 } from '@iss-ai/mcp-center-core'
-export { builtinMcps, filesMcp, gitMcp, shellMcp } from './builtin-mcps.js'
+export { builtinMcps, filesMcp, gitMcp, searchMcp, shellMcp } from './builtin-mcps.js'
 export { dispatchApiV1, type ApiV1Context, type ApiV1ErrorCode } from './api-v1/index.js'
 export { buildOpenApiSpec } from './api-v1/openapi.js'
 export {

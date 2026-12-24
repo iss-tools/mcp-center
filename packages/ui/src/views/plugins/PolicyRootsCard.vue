@@ -6,21 +6,35 @@ import { Card } from '@/components/ui/card'
 import { Select, type SelectOption } from '@/components/ui/select'
 import Switch from '@/components/ui/switch/Switch.vue'
 import { useI18n } from '@/composables/useI18n'
-import type { PolicyConfig, PolicyDecision } from '@/types'
+import type { PolicyConfig, PolicyDecision, RootsMode } from '@/types'
 
 const props = defineProps<{
   roots: PolicyConfig['roots']
+  rootsMode: RootsMode
+  trustClientRoots: boolean
+  protectSensitivePaths: boolean
   outsideRoots: PolicyDecision
   enforceReadOnlyRoots: boolean
 }>()
 
 const emit = defineEmits<{
   navigate: [tab: string]
+  'update:rootsMode': [value: RootsMode]
+  'update:trustClientRoots': [value: boolean]
+  'update:protectSensitivePaths': [value: boolean]
   'update:outsideRoots': [value: PolicyDecision]
   'update:enforceReadOnlyRoots': [value: boolean]
 }>()
 
 const { t } = useI18n()
+
+const modeOptions = computed<{ value: RootsMode; label: string; hint: string }[]>(() => [
+  { value: 'dynamic', label: t('policy.rootsMode.dynamic'), hint: t('policy.rootsMode.dynamicHint') },
+  { value: 'strict', label: t('policy.rootsMode.strict'), hint: t('policy.rootsMode.strictHint') },
+  { value: 'unrestricted', label: t('policy.rootsMode.unrestricted'), hint: t('policy.rootsMode.unrestrictedHint') }
+])
+
+const activeModeHint = computed(() => modeOptions.value.find((item) => item.value === props.rootsMode)?.hint ?? '')
 
 const outsideRootsOptions = computed<SelectOption<PolicyDecision>[]>(() => [
   { value: 'ask', label: t('common.ask') },
@@ -42,6 +56,29 @@ const outsideRootsOptions = computed<SelectOption<PolicyDecision>[]>(() => [
       </Button>
     </div>
 
+    <div class="space-y-3 border-b bg-secondary/10 px-4 py-3.5">
+      <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <span class="text-xs font-medium">{{ t('policy.rootsModeLabel') }}</span>
+        <div class="inline-grid grid-cols-3 gap-1 rounded-lg bg-secondary p-1">
+          <button
+            v-for="item in modeOptions"
+            :key="item.value"
+            type="button"
+            class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors"
+            :class="
+              props.rootsMode === item.value
+                ? 'bg-background text-foreground shadow-sm'
+                : 'text-muted-foreground hover:text-foreground'
+            "
+            @click="emit('update:rootsMode', item.value)"
+          >
+            {{ item.label }}
+          </button>
+        </div>
+      </div>
+      <p class="text-[11px] leading-relaxed text-muted-foreground">{{ activeModeHint }}</p>
+    </div>
+
     <div class="divide-y">
       <div
         v-for="(root, index) in props.roots"
@@ -56,13 +93,27 @@ const outsideRootsOptions = computed<SelectOption<PolicyDecision>[]>(() => [
           {{ root.mode === 'ro' ? t('system.ro') : t('system.rw') }}
         </span>
       </div>
-      <p v-if="props.roots.length === 0" class="px-4 py-8 text-center text-xs text-muted-foreground">
+      <p v-if="props.roots.length === 0" class="px-4 py-6 text-center text-xs text-muted-foreground">
         {{ t('policy.emptyRoots') }}
       </p>
     </div>
 
     <div class="grid gap-3 border-t bg-secondary/20 px-4 py-3 sm:grid-cols-2">
+      <div v-if="props.rootsMode === 'dynamic'" class="flex items-center justify-between gap-2">
+        <span class="text-xs">{{ t('policy.trustClientRoots') }}</span>
+        <Switch
+          :model-value="props.trustClientRoots"
+          @update:model-value="(value: boolean) => emit('update:trustClientRoots', value)"
+        />
+      </div>
       <div class="flex items-center justify-between gap-2">
+        <span class="text-xs">{{ t('policy.protectSensitivePaths') }}</span>
+        <Switch
+          :model-value="props.protectSensitivePaths"
+          @update:model-value="(value: boolean) => emit('update:protectSensitivePaths', value)"
+        />
+      </div>
+      <div v-if="props.rootsMode !== 'unrestricted'" class="flex items-center justify-between gap-2">
         <span class="text-xs">{{ t('policy.outsideRoots') }}</span>
         <Select
           :model-value="props.outsideRoots"

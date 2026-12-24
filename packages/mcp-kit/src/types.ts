@@ -44,6 +44,8 @@ export interface McpDeps {
   workspace(): string
   shellTimeoutMs(): number
   maxOutputChars(): number
+  /** 当前内置 MCP 合并后的环境变量（条目 env 覆盖进程 env，支持 ${VAR} 展开）。 */
+  env?(): NodeJS.ProcessEnv
   /** 中心持有的后台任务表，跨工具共享。 */
   jobs: Map<string, ShellJob>
   /** 操作级判定：deny / 未审批会抛错，工具拿到 resolve 才能继续。 */

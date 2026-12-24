@@ -1,4 +1,5 @@
 import type { AppConfig, IngressMode } from './config.js'
+import type { PrincipalSummary } from './auth.js'
 import type { CatalogTool } from './catalog.js'
 import type { EndpointSummary } from './endpoint.js'
 import type { Decision, Operation } from './policy.js'
@@ -28,6 +29,8 @@ export interface LogEntry {
   message: string
   durationMs?: number
   approvalId?: string
+  /** 调用方认证主体（API Key / OAuth 客户端 / 本机）。 */
+  principal?: PrincipalSummary
 }
 
 export type ApprovalStatus = 'pending' | 'allowed' | 'denied' | 'expired'
@@ -47,6 +50,10 @@ export interface ApprovalRequest {
   arguments?: Record<string, unknown>
   reason: string
   ruleId?: string
+  clientSource?: 'local' | 'remote'
+  sessionId?: string
+  /** 调用方认证主体（API Key / OAuth 客户端 / 本机）。 */
+  principal?: PrincipalSummary
 }
 
 export interface PluginInfo {

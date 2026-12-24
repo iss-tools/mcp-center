@@ -3,6 +3,7 @@ import type { URL } from 'node:url'
 import type { IngressManager } from '../ingress/index.js'
 import type { LocalRelaySupervisor } from '../ingress/local-relay.js'
 import type { CenterRuntime } from '@iss-ai/mcp-center-core'
+import type { McpOAuthServer } from '../oauth/server.js'
 import type { RelayClient } from '../transports/relay-client.js'
 
 export interface ControlDeps {
@@ -17,6 +18,7 @@ export interface ApiContext {
   runtime: CenterRuntime
   relay: RelayClient
   deps: ControlDeps
+  oauth?: McpOAuthServer
   send: (status: number, data: unknown) => void
 }
 

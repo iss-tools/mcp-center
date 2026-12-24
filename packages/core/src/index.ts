@@ -36,9 +36,25 @@ export type { GatewayDeps } from './gateway/index.js'
 export { Pipeline, PolicyError } from './pipeline/index.js'
 export type { PipelineDeps } from './pipeline/index.js'
 export { ServerRegistry } from './registry/index.js'
-export { defaultServers, normalizeServers, parseServerInput } from './registry/normalize.js'
+export { defaultServers, mergeNewBuiltins, normalizeServers, parseServerInput } from './registry/normalize.js'
 export type { BuiltinSourceDescriptor } from './registry/normalize.js'
 export { CenterRuntime } from './runtime.js'
 export type { IngressStatus, LocalRelayStatus, RelayStatus, RuntimeDeps, RuntimeEvent } from './runtime.js'
-export { createUpstream } from './upstream/index.js'
-export type { Upstream, UpstreamDeps, UpstreamTool } from './upstream/index.js'
+export {
+  createUpstream,
+  expandEnvPlaceholders,
+  FileOAuthClientProvider,
+  finishUpstreamOAuth,
+  isUnauthorizedError,
+  OAuthTokenStore,
+  resolveUpstreamHeaders,
+  resolveUpstreamUrl,
+  startUpstreamOAuth
+} from './upstream/index.js'
+export type {
+  FileOAuthClientProviderOptions,
+  StoredOAuthServerRecord,
+  Upstream,
+  UpstreamDeps,
+  UpstreamTool
+} from './upstream/index.js'

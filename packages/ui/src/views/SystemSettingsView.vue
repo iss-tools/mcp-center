@@ -29,6 +29,7 @@ import {
   type LocaleCode,
   type PathRoot,
   type PolicyConfig,
+  type RootsMode,
   type ThemeMode
 } from '@/types'
 
@@ -104,6 +105,12 @@ const rootModeOptions = computed<SelectOption<PathRoot['mode']>[]>(() => [
   { value: 'ro', label: t('system.ro') }
 ])
 
+const rootsPolicyModeOptions = computed<{ value: RootsMode; label: string; hint: string }[]>(() => [
+  { value: 'dynamic', label: t('policy.rootsMode.dynamic'), hint: t('policy.rootsMode.dynamicHint') },
+  { value: 'strict', label: t('policy.rootsMode.strict'), hint: t('policy.rootsMode.strictHint') },
+  { value: 'unrestricted', label: t('policy.rootsMode.unrestricted'), hint: t('policy.rootsMode.unrestrictedHint') }
+])
+
 const themeOptions = computed<{ value: ThemeMode; label: string; icon: typeof Sun }[]>(() => [
   { value: 'auto', label: t('theme.auto'), icon: Monitor },
   { value: 'light', label: t('theme.light'), icon: Sun },
@@ -135,6 +142,9 @@ function selectLocale(next?: LocaleCode): void {
 interface SystemDraft {
   workspace: string
   roots: PathRoot[]
+  rootsMode: RootsMode
+  trustClientRoots: boolean
+  protectSensitivePaths: boolean
   uiPort: string
   relayPort: string
   mcpTimeoutSec: string
@@ -152,6 +162,9 @@ interface SystemDraft {
 const draft = reactive<SystemDraft>({
   workspace: '',
   roots: [],
+  rootsMode: 'dynamic',
+  trustClientRoots: true,
+  protectSensitivePaths: true,
   uiPort: '8899',
   relayPort: '8787',
   mcpTimeoutSec: '120',
@@ -181,7 +194,8 @@ function parseLocalPort(url: string | undefined, fallback = 8787): number {
 function syncDraftFromConfig(): void {
   const cfg = config.value
   if (!cfg) return
-  const policyRoots = pluginConfig<PolicyConfig>(cfg, 'policy-guard')?.roots ?? []
+  const policyCfg = pluginConfig<PolicyConfig>(cfg, 'policy-guard')
+  const policyRoots = policyCfg?.roots ?? []
   const relayPort =
     typeof localRelay.value?.port === 'number' && localRelay.value.port >= 1024 && localRelay.value.port <= 65_535
       ? localRelay.value.port
@@ -189,6 +203,9 @@ function syncDraftFromConfig(): void {
 
   draft.workspace = cfg.workspace ?? ''
   draft.roots = policyRoots.map((root) => ({ path: root.path, mode: root.mode }))
+  draft.rootsMode = policyCfg?.rootsMode ?? 'dynamic'
+  draft.trustClientRoots = policyCfg?.trustClientRoots !== false
+  draft.protectSensitivePaths = policyCfg?.protectSensitivePaths !== false
   draft.uiPort = String(cfg.uiPort ?? 8899)
   draft.relayPort = String(relayPort)
   draft.mcpTimeoutSec = String(Math.round((cfg.mcpTimeoutMs ?? 120_000) / 1000))
@@ -354,7 +371,14 @@ async function save(): Promise<void> {
     mcpProbeTimeoutMs: mcpProbeTimeoutSec * 1000,
     relayTimeoutMs: relayTimeoutSec * 1000,
     maxOutputChars,
-    plugins: { 'policy-guard': { roots: cleanedRoots } }
+    plugins: {
+      'policy-guard': {
+        roots: cleanedRoots,
+        rootsMode: draft.rootsMode,
+        trustClientRoots: draft.trustClientRoots,
+        protectSensitivePaths: draft.protectSensitivePaths
+      }
+    }
   }
 
   if (isLocalRelay.value && relayPort !== null) {
@@ -500,6 +524,71 @@ async function save(): Promise<void> {
             :disabled="desktopBusy"
             @update:model-value="(val: boolean) => updateDesktopSetting({ launchAtLogin: val })"
           />
+        </div>
+      </div>
+    </Card>
+
+    <Card v-if="activeSubTab === 'workspace'" class="overflow-hidden">
+      <div class="border-b p-5">
+        <h2 class="text-sm font-semibold">{{ t('policy.rootsModeLabel') }}</h2>
+        <p class="mt-1 text-xs text-muted-foreground">
+          {{ rootsPolicyModeOptions.find((item) => item.value === draft.rootsMode)?.hint }}
+        </p>
+      </div>
+      <div class="space-y-4 p-5">
+        <div class="grid gap-2 sm:grid-cols-3">
+          <button
+            v-for="item in rootsPolicyModeOptions"
+            :key="item.value"
+            type="button"
+            class="rounded-lg border p-3 text-left transition-colors"
+            :class="
+              draft.rootsMode === item.value
+                ? 'border-primary bg-primary/5 text-foreground'
+                : 'hover:bg-secondary/40 text-muted-foreground'
+            "
+            @click="
+              () => {
+                draft.rootsMode = item.value
+                markDirty()
+              }
+            "
+          >
+            <p class="text-xs font-semibold text-foreground">{{ item.label }}</p>
+            <p class="mt-1 text-[11px] leading-relaxed text-muted-foreground">{{ item.hint }}</p>
+          </button>
+        </div>
+        <div class="divide-y rounded-lg border">
+          <div v-if="draft.rootsMode === 'dynamic'" class="flex items-center justify-between gap-4 px-4 py-3">
+            <div class="min-w-0">
+              <p class="text-xs font-medium">{{ t('policy.trustClientRoots') }}</p>
+              <p class="mt-0.5 text-[11px] text-muted-foreground">{{ t('policy.trustClientRootsHint') }}</p>
+            </div>
+            <Switch
+              :model-value="draft.trustClientRoots"
+              @update:model-value="
+                (val: boolean) => {
+                  draft.trustClientRoots = val
+                  markDirty()
+                }
+              "
+            />
+          </div>
+          <div class="flex items-center justify-between gap-4 px-4 py-3">
+            <div class="min-w-0">
+              <p class="text-xs font-medium">{{ t('policy.protectSensitivePaths') }}</p>
+              <p class="mt-0.5 text-[11px] text-muted-foreground">{{ t('policy.protectSensitivePathsHint') }}</p>
+            </div>
+            <Switch
+              :model-value="draft.protectSensitivePaths"
+              @update:model-value="
+                (val: boolean) => {
+                  draft.protectSensitivePaths = val
+                  markDirty()
+                }
+              "
+            />
+          </div>
         </div>
       </div>
     </Card>

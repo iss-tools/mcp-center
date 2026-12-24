@@ -1,6 +1,7 @@
 export type {
   ApiKeyPublic,
   ApiKeyScope,
+  ApprovalGrantRoot,
   ApprovalRequest,
   ApprovalStatus,
   CommandHistoryPayload,
@@ -11,6 +12,8 @@ export type {
   ConsoleStatePayload as StatePayload,
   Decision as PolicyDecision,
   Endpoint,
+  EndpointAuthConfig,
+  EndpointAuthMode,
   EndpointKind,
   EndpointNaming,
   EndpointSummary,
@@ -27,9 +30,11 @@ export type {
   LocalePreference,
   LogEntry,
   LogLevel,
+  OAuthGrantPublic,
   Operation as PolicyOperation,
   PathRoot,
   PathScope,
+  PendingOAuthAuthorization,
   PluginInfo,
   PolicyConfig,
   PolicyExplain,
@@ -37,7 +42,9 @@ export type {
   PolicyMatch,
   PolicyRule,
   PolicyStat,
+  PrincipalSummary,
   RelayStatus,
+  RootsMode,
   RuntimeStatus,
   ServerCapabilities,
   ServerPrompt,
@@ -47,7 +54,11 @@ export type {
   ServerToolFilter,
   ServerTransport,
   ThemeMode,
-  ToolCallResponse
+  ToolCallResponse,
+  ToolTranslateInput,
+  ToolTranslateResponse,
+  TranslateProvider,
+  UpstreamAuth
 } from '@iss-ai/mcp-center-shared'
 
 import type { ApprovalRequest, ConsoleAppConfig, ConsoleStatePayload, LogEntry } from '@iss-ai/mcp-center-shared'
@@ -66,13 +77,16 @@ export interface DesktopSettingsPatch {
 }
 
 export interface DesktopBridge {
-  isElectron: true
+  isDesktop?: boolean
+  isElectron?: boolean
+  isTauri?: boolean
   platform: string
   getInfo: () => Promise<{ version: string; platform: string; serverUrl: string }>
   getPrefs?: () => Promise<DesktopSettingsState>
   setPrefs?: (patch: DesktopSettingsPatch) => Promise<DesktopSettingsState>
   openExternal: (url: string) => Promise<void>
   pickDirectory?: (defaultPath?: string) => Promise<string | null>
+  pickFile?: (options?: { defaultPath?: string; extensions?: string[] }) => Promise<string | null>
   openApprovals?: () => Promise<void>
   dismissApprovalPopup?: () => Promise<void>
   resizeApprovalPopup?: (height: number) => Promise<void>

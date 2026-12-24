@@ -8,8 +8,23 @@ import Switch from '@/components/ui/switch/Switch.vue'
 import { useCenter } from '@/composables/useCenter'
 import { useI18n } from '@/composables/useI18n'
 import { parseMcpConfig, toRegistrationConfig, type ImportedMcp } from '@/lib/mcp-import'
+import KeyValueEditor from '@/components/mcp/KeyValueEditor.vue'
 import { isServerActive } from '@/lib/mcp-status'
 import type { ServerEntry, ServerTransport } from '@/types'
+
+const SEARCH_ENV_PRESETS = [
+  'MCP_WEB_SEARCH_PROVIDER',
+  'MCP_WEB_SEARCH_FALLBACKS',
+  'SEARXNG_URL',
+  'TAVILY_API_KEY',
+  'GOOGLE_SEARCH_API_KEY',
+  'GOOGLE_SEARCH_CX',
+  'EXA_API_KEY',
+  'JINA_API_KEY',
+  'BOCHA_API_KEY',
+  'ZHIPU_API_KEY',
+  'BING_SEARCH_API_KEY'
+]
 
 const props = defineProps<{
   open: boolean
@@ -30,6 +45,9 @@ interface EditableImportRow extends ImportedMcp {
   _key: number
 }
 
+type AuthType = 'none' | 'bearer' | 'api-key' | 'basic' | 'oauth'
+type ExitAuthMode = 'local-open' | 'required' | 'none'
+
 interface ManualDraft {
   id: string
   name: string
@@ -41,6 +59,18 @@ interface ManualDraft {
   envText: string
   url: string
   headersText: string
+  authType: AuthType
+  authToken: string
+  authApiKeyIn: 'header' | 'query'
+  authApiKeyHeader: string
+  authApiKeyValue: string
+  authBasicUser: string
+  authBasicPass: string
+  authOAuthClientId: string
+  authOAuthClientSecret: string
+  authOAuthScopes: string
+  exitAuthMode: ExitAuthMode
+  exitAllowOAuth: boolean
   timeoutSec: string
   enabled: boolean
 }
@@ -69,6 +99,18 @@ const emptyManual = (): ManualDraft => ({
   envText: '',
   url: '',
   headersText: '',
+  authType: 'none',
+  authToken: '',
+  authApiKeyIn: 'header',
+  authApiKeyHeader: 'X-API-Key',
+  authApiKeyValue: '',
+  authBasicUser: '',
+  authBasicPass: '',
+  authOAuthClientId: '',
+  authOAuthClientSecret: '',
+  authOAuthScopes: '',
+  exitAuthMode: 'local-open',
+  exitAllowOAuth: true,
   timeoutSec: '',
   enabled: true
 })
@@ -84,12 +126,32 @@ const manual = reactive<ManualDraft>(emptyManual())
 const idTouched = ref(false)
 
 const editingId = computed(() => props.editingEntry?.id ?? '')
+const isBuiltinEdit = computed(() => props.editingEntry?.transport === 'builtin')
 const parsed = computed(() => parseMcpConfig(importText.value))
 
 const transportOptions = computed<SelectOption<ServerTransport>[]>(() => [
   { value: 'stdio', label: t('mcps.form.transportStdio') },
   { value: 'http', label: t('mcps.form.transportHttp') },
   { value: 'sse', label: 'sse' }
+])
+
+const authTypeOptions = computed<SelectOption<AuthType>[]>(() => [
+  { value: 'none', label: t('mcps.auth.none') },
+  { value: 'bearer', label: 'Bearer Token' },
+  { value: 'api-key', label: 'API Key' },
+  { value: 'basic', label: 'Basic Auth' },
+  { value: 'oauth', label: 'OAuth 2.1 (PKCE)' }
+])
+
+const apiKeyInOptions = computed<SelectOption<'header' | 'query'>[]>(() => [
+  { value: 'header', label: 'Header' },
+  { value: 'query', label: 'Query' }
+])
+
+const exitAuthOptions = computed<SelectOption<ExitAuthMode>[]>(() => [
+  { value: 'local-open', label: t('groups.auth.localOpen') },
+  { value: 'required', label: t('groups.auth.required') },
+  { value: 'none', label: t('groups.auth.none') }
 ])
 
 watch(parsed, (result) => {
@@ -101,9 +163,11 @@ watch(
   ([open, entry]) => {
     if (!open) return
     formNotice.value = ''
-    addMode.value = 'json'
+    addMode.value = entry?.transport === 'builtin' ? 'manual' : 'json'
     if (entry) {
+      const auth = entry.auth
       Object.assign(manual, {
+        ...emptyManual(),
         id: entry.id,
         name: entry.name,
         description: entry.description ?? '',
@@ -114,6 +178,23 @@ watch(
         envText: entry.env ? JSON.stringify(entry.env, null, 2) : '',
         url: entry.url ?? '',
         headersText: entry.headers ? JSON.stringify(entry.headers, null, 2) : '',
+        authType: auth?.type ?? 'none',
+        authToken: auth?.type === 'bearer' ? auth.token : '',
+        authApiKeyIn: auth?.type === 'api-key' ? (auth.in ?? 'header') : 'header',
+        authApiKeyHeader:
+          auth?.type === 'api-key'
+            ? auth.in === 'query'
+              ? (auth.queryParam ?? 'api_key')
+              : (auth.header ?? 'X-API-Key')
+            : 'X-API-Key',
+        authApiKeyValue: auth?.type === 'api-key' ? auth.value : '',
+        authBasicUser: auth?.type === 'basic' ? auth.username : '',
+        authBasicPass: auth?.type === 'basic' ? auth.password : '',
+        authOAuthClientId: auth?.type === 'oauth' ? (auth.clientId ?? '') : '',
+        authOAuthClientSecret: auth?.type === 'oauth' ? (auth.clientSecret ?? '') : '',
+        authOAuthScopes: auth?.type === 'oauth' ? (auth.scopes ?? []).join(' ') : '',
+        exitAuthMode: entry.exitAuth?.mode ?? 'local-open',
+        exitAllowOAuth: entry.exitAuth?.allowOAuth !== false,
         timeoutSec: entry.timeoutMs !== undefined ? String(Math.round(entry.timeoutMs / 1000)) : '',
         enabled: isServerActive(entry)
       })
@@ -250,7 +331,8 @@ async function submitManual(): Promise<void> {
     name: manual.name.trim() || manual.id.trim(),
     description: manual.description.trim(),
     enabled: manual.enabled,
-    expose: manual.enabled
+    expose: manual.enabled,
+    exitAuth: { mode: manual.exitAuthMode, allowOAuth: manual.exitAllowOAuth }
   }
   const timeoutText = String(manual.timeoutSec ?? '').trim()
   if (timeoutText) {
@@ -266,7 +348,10 @@ async function submitManual(): Promise<void> {
 
   try {
     payload.transport = manual.transport
-    if (manual.transport === 'stdio') {
+    if (manual.transport === 'builtin') {
+      const env = parseMap(manual.envText, t('mcps.form.env'))
+      payload.env = env ?? {}
+    } else if (manual.transport === 'stdio') {
       if (!manual.command.trim()) {
         formNotice.value = t('mcps.err.needCommand')
         return
@@ -287,6 +372,43 @@ async function submitManual(): Promise<void> {
       payload.url = manual.url.trim()
       const headers = parseMap(manual.headersText, t('mcps.form.headers'))
       payload.headers = headers ?? {}
+      if (manual.authType === 'none') {
+        payload.auth = null
+      } else if (manual.authType === 'bearer') {
+        payload.auth = { type: 'bearer', token: manual.authToken.trim() }
+      } else if (manual.authType === 'api-key') {
+        payload.auth =
+          manual.authApiKeyIn === 'query'
+            ? {
+                type: 'api-key',
+                in: 'query',
+                queryParam: manual.authApiKeyHeader.trim() || 'api_key',
+                value: manual.authApiKeyValue.trim()
+              }
+            : {
+                type: 'api-key',
+                in: 'header',
+                header: manual.authApiKeyHeader.trim() || 'X-API-Key',
+                value: manual.authApiKeyValue.trim()
+              }
+      } else if (manual.authType === 'basic') {
+        payload.auth = {
+          type: 'basic',
+          username: manual.authBasicUser.trim(),
+          password: manual.authBasicPass
+        }
+      } else if (manual.authType === 'oauth') {
+        const scopes = manual.authOAuthScopes
+          .split(/[\s,]+/)
+          .map((item) => item.trim())
+          .filter(Boolean)
+        payload.auth = {
+          type: 'oauth',
+          ...(manual.authOAuthClientId.trim() ? { clientId: manual.authOAuthClientId.trim() } : {}),
+          ...(manual.authOAuthClientSecret.trim() ? { clientSecret: manual.authOAuthClientSecret.trim() } : {}),
+          ...(scopes.length ? { scopes } : {})
+        }
+      }
     }
   } catch (cause) {
     formNotice.value = cause instanceof Error ? cause.message : String(cause)
@@ -326,7 +448,7 @@ async function submitManual(): Promise<void> {
     width="lg"
     @close="emit('close')"
   >
-    <div class="mb-4 flex gap-1 rounded-lg border p-1">
+    <div v-if="!isBuiltinEdit" class="mb-4 flex gap-1 rounded-lg border p-1">
       <button
         type="button"
         class="flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs transition-colors"
@@ -425,7 +547,8 @@ async function submitManual(): Promise<void> {
 
         <div class="block">
           <span class="text-xs font-medium text-muted-foreground">{{ t('mcps.form.transport') }}</span>
-          <Select v-model="manual.transport" :options="transportOptions" class="mt-1.5" />
+          <input v-if="isBuiltinEdit" :value="t('common.builtin')" disabled class="field mt-1.5 text-xs" />
+          <Select v-else v-model="manual.transport" :options="transportOptions" class="mt-1.5" />
         </div>
         <label class="block">
           <span class="text-xs font-medium text-muted-foreground">{{ t('mcps.form.timeout') }}</span>
@@ -439,7 +562,22 @@ async function submitManual(): Promise<void> {
           />
         </label>
 
-        <template v-if="manual.transport === 'stdio'">
+        <template v-if="manual.transport === 'builtin'">
+          <KeyValueEditor
+            v-model="manual.envText"
+            :label="t('mcps.form.env')"
+            key-placeholder="ENV_KEY"
+            value-placeholder="value"
+            :json-placeholder="
+              manual.id === 'search'
+                ? '{\n  &quot;TAVILY_API_KEY&quot;: &quot;tvly-...&quot;,\n  &quot;MCP_WEB_SEARCH_PROVIDER&quot;: &quot;tavily&quot;\n}'
+                : '{&quot;API_KEY&quot;:&quot;…&quot;}'
+            "
+            :presets="manual.id === 'search' ? SEARCH_ENV_PRESETS : []"
+          />
+        </template>
+
+        <template v-else-if="manual.transport === 'stdio'">
           <label class="block">
             <span class="text-xs font-medium text-muted-foreground">{{ t('mcps.form.command') }}</span>
             <input v-model="manual.command" class="field mono mt-1.5 text-xs" placeholder="npx / node / python3" />
@@ -456,10 +594,13 @@ async function submitManual(): Promise<void> {
             <span class="text-xs font-medium text-muted-foreground">{{ t('mcps.form.args') }}</span>
             <textarea v-model="manual.argsText" class="field mono mt-1.5 h-20 text-xs" />
           </label>
-          <label class="block sm:col-span-2">
-            <span class="text-xs font-medium text-muted-foreground">{{ t('mcps.form.env') }}</span>
-            <textarea v-model="manual.envText" class="field mono mt-1.5 h-16 text-xs" placeholder='{"API_KEY":"…"}' />
-          </label>
+          <KeyValueEditor
+            v-model="manual.envText"
+            :label="t('mcps.form.env')"
+            key-placeholder="ENV_KEY"
+            value-placeholder="value"
+            json-placeholder='{"API_KEY":"…"}'
+          />
         </template>
 
         <template v-else>
@@ -467,15 +608,98 @@ async function submitManual(): Promise<void> {
             <span class="text-xs font-medium text-muted-foreground">URL</span>
             <input v-model="manual.url" class="field mono mt-1.5 text-xs" placeholder="https://mcp.example.com/mcp" />
           </label>
-          <label class="block sm:col-span-2">
-            <span class="text-xs font-medium text-muted-foreground">{{ t('mcps.form.headers') }}</span>
-            <textarea
-              v-model="manual.headersText"
-              class="field mono mt-1.5 h-16 text-xs"
-              placeholder='{"Authorization":"Bearer …"}'
+          <div class="block sm:col-span-2">
+            <span class="text-xs font-medium text-muted-foreground">{{ t('mcps.auth.label') }}</span>
+            <Select v-model="manual.authType" :options="authTypeOptions" class="mt-1.5" />
+          </div>
+          <label v-if="manual.authType === 'bearer'" class="block sm:col-span-2">
+            <span class="text-xs font-medium text-muted-foreground">Token</span>
+            <input
+              v-model="manual.authToken"
+              type="password"
+              class="field mono mt-1.5 text-xs"
+              placeholder="sk-... / ${MY_API_TOKEN}"
             />
           </label>
+          <template v-else-if="manual.authType === 'api-key'">
+            <div class="block">
+              <span class="text-xs font-medium text-muted-foreground">{{ t('mcps.auth.apiKeyIn') }}</span>
+              <Select v-model="manual.authApiKeyIn" :options="apiKeyInOptions" class="mt-1.5" />
+            </div>
+            <label class="block">
+              <span class="text-xs font-medium text-muted-foreground">{{ t('mcps.auth.apiKeyName') }}</span>
+              <input
+                v-model="manual.authApiKeyHeader"
+                class="field mono mt-1.5 text-xs"
+                :placeholder="manual.authApiKeyIn === 'query' ? 'api_key' : 'X-API-Key'"
+              />
+            </label>
+            <label class="block sm:col-span-2">
+              <span class="text-xs font-medium text-muted-foreground">{{ t('mcps.auth.apiKeyValue') }}</span>
+              <input
+                v-model="manual.authApiKeyValue"
+                type="password"
+                class="field mono mt-1.5 text-xs"
+                placeholder="${MY_API_KEY}"
+              />
+            </label>
+          </template>
+          <template v-else-if="manual.authType === 'basic'">
+            <label class="block">
+              <span class="text-xs font-medium text-muted-foreground">{{ t('mcps.auth.username') }}</span>
+              <input v-model="manual.authBasicUser" class="field mono mt-1.5 text-xs" />
+            </label>
+            <label class="block">
+              <span class="text-xs font-medium text-muted-foreground">{{ t('mcps.auth.password') }}</span>
+              <input v-model="manual.authBasicPass" type="password" class="field mono mt-1.5 text-xs" />
+            </label>
+          </template>
+          <template v-else-if="manual.authType === 'oauth'">
+            <label class="block">
+              <span class="text-xs font-medium text-muted-foreground">Client ID</span>
+              <input
+                v-model="manual.authOAuthClientId"
+                class="field mono mt-1.5 text-xs"
+                :placeholder="t('mcps.auth.oauthDcrPlaceholder')"
+              />
+            </label>
+            <label class="block">
+              <span class="text-xs font-medium text-muted-foreground">Client Secret</span>
+              <input
+                v-model="manual.authOAuthClientSecret"
+                type="password"
+                class="field mono mt-1.5 text-xs"
+                :placeholder="t('mcps.auth.oauthOptional')"
+              />
+            </label>
+            <label class="block sm:col-span-2">
+              <span class="text-xs font-medium text-muted-foreground">Scopes</span>
+              <input v-model="manual.authOAuthScopes" class="field mono mt-1.5 text-xs" placeholder="read write" />
+              <span class="mt-1 block text-[10px] text-muted-foreground">{{ t('mcps.auth.oauthHint') }}</span>
+            </label>
+          </template>
+          <KeyValueEditor
+            v-model="manual.headersText"
+            :label="t('mcps.form.headers')"
+            key-placeholder="Header-Name"
+            value-placeholder="value"
+            json-placeholder='{"X-Custom-Header":"…"}'
+          />
         </template>
+
+        <div class="rounded-lg border px-4 py-3 sm:col-span-2">
+          <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+            <div>
+              <span class="text-xs font-medium text-muted-foreground">{{ t('groups.auth.label') }}</span>
+              <Select v-model="manual.exitAuthMode" :options="exitAuthOptions" class="mt-1.5" />
+            </div>
+            <label v-if="manual.exitAuthMode !== 'none'" class="flex items-center gap-2 pb-1.5 text-xs">
+              <Switch v-model="manual.exitAllowOAuth" />
+              <span>{{ t('groups.auth.allowOAuthTitle') }}</span>
+            </label>
+          </div>
+          <p class="mt-1.5 text-[11px] text-muted-foreground">{{ t('groups.auth.allowOAuthDesc') }}</p>
+        </div>
 
         <div class="flex items-center justify-between rounded-lg border px-4 py-2.5 sm:col-span-2">
           <div>

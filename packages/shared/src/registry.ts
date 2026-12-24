@@ -1,3 +1,5 @@
+import type { EndpointAuthConfig } from './auth.js'
+
 /**
  * 上游 MCP 注册项。
  *
@@ -19,6 +21,31 @@ export interface ServerToolFilter {
   deny?: string[]
 }
 
+/** 远程 HTTP / SSE 上游的认证方式。 */
+export type UpstreamAuth =
+  | { type: 'none' }
+  | { type: 'bearer'; token: string }
+  | {
+      type: 'api-key'
+      /** 放置位置：请求头（默认）或查询参数。 */
+      in?: 'header' | 'query'
+      /** 请求头名称，默认 X-API-Key。 */
+      header?: string
+      /** 请求头前缀（例如 Token / ApiKey），可选。 */
+      prefix?: string
+      /** 查询参数名，默认 api_key。 */
+      queryParam?: string
+      value: string
+    }
+  | { type: 'basic'; username: string; password: string }
+  | {
+      type: 'oauth'
+      clientId?: string
+      clientSecret?: string
+      scopes?: string[]
+      redirectUrl?: string
+    }
+
 export interface ServerEntry {
   /** 稳定标识，同时是对外工具名的前缀。 */
   id: string
@@ -37,6 +64,10 @@ export interface ServerEntry {
   /** http / sse：上游地址。 */
   url?: string
   headers?: Record<string, string>
+  /** http / sse：结构化上游认证配置（Bearer / API Key / Basic / OAuth 2.1）。 */
+  auth?: UpstreamAuth
+  /** 该 MCP 自带 HTTP 出口（`/mcp/<id>`）的认证策略；省略时默认 `local-open` + `allowOAuth: true`。 */
+  exitAuth?: EndpointAuthConfig
   tools?: ServerToolFilter
   tags?: string[]
   /** 单次连接与调用超时（ms）；未配置时沿用系统设置中的 MCP 默认超时。 */
@@ -49,7 +80,7 @@ export interface ServerEntry {
 export type ServerInput = Omit<ServerEntry, 'createdAt' | 'updatedAt' | 'timeoutMs'> &
   Partial<Pick<ServerEntry, 'timeoutMs' | 'enabled' | 'expose' | 'transport'>> & { id?: string }
 
-export type ServerStatus = 'idle' | 'connecting' | 'ready' | 'error' | 'disabled'
+export type ServerStatus = 'idle' | 'connecting' | 'ready' | 'auth_required' | 'error' | 'disabled'
 
 /** 上游的运行态，与静态注册项分开：注册项来自配置，运行态来自发现。 */
 export interface ServerState {
@@ -57,6 +88,8 @@ export interface ServerState {
   status: ServerStatus
   toolCount: number
   lastError?: string
+  /** OAuth 2.1 需要用户授权时的浏览器授权地址。 */
+  authUrl?: string
   lastConnectedAt?: string
   lastRefreshAt?: string
   latencyMs?: number

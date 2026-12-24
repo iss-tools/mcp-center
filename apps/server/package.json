@@ -35,9 +35,12 @@
   },
   "dependencies": {
     "@iss-ai/mcp-center-core": "workspace:*",
+    "@iss-ai/mcp-center-mcp-apple": "workspace:*",
     "@iss-ai/mcp-center-mcp-files": "workspace:*",
     "@iss-ai/mcp-center-mcp-git": "workspace:*",
     "@iss-ai/mcp-center-mcp-kit": "workspace:*",
+    "@iss-ai/mcp-center-mcp-macos": "workspace:*",
+    "@iss-ai/mcp-center-mcp-search": "workspace:*",
     "@iss-ai/mcp-center-mcp-shell": "workspace:*",
     "@iss-ai/mcp-center-plugin-policy-guard": "workspace:*",
     "@iss-ai/mcp-center-plugin-sdk": "workspace:*",

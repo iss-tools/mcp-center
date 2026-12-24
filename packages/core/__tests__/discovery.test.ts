@@ -50,6 +50,7 @@ class FakeUpstream {
 }
 
 vi.mock('../src/upstream/index.js', () => ({
+  isUnauthorizedError: () => false,
   createUpstream: (entry: ServerEntry) => {
     const upstream = new FakeUpstream(entry.id)
     if (failNextCreate) {

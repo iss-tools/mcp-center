@@ -13,6 +13,14 @@ export type PolicyContext = CallContext
 export type PathScope = 'inside' | 'outside' | 'readonly'
 
 /**
+ * 目录边界模式：
+ * - `dynamic`：动态工作区 + 按需审批（默认：放行已配置 roots + 本会话临时信任 + 本地客户端 roots，其余按 outsideRoots 处理）
+ * - `strict`：严格白名单（只认显式配置的 roots 与本会话审批信任，忽略客户端自动上报的 roots）
+ * - `unrestricted`：不限制目录（仅保留敏感路径保护与只读目录写保护）
+ */
+export type RootsMode = 'dynamic' | 'strict' | 'unrestricted'
+
+/**
  * 一条规则的匹配条件，全部为 AND：任一条件不满足即不命中。
  *
  * 字段都是可选的，因为不是每个来源都能给出全部信息——`command` 只有内置执行器
@@ -59,6 +67,12 @@ export interface PolicyConfig {
   defaultDecision: PolicyDecision
   rules: PolicyRule[]
   roots: PathRoot[]
+  /** 目录边界模式：动态工作区 / 严格白名单 / 不限制目录。 */
+  rootsMode: RootsMode
+  /** 动态模式下自动信任本地客户端通过 MCP roots/list 声明的工作区目录。 */
+  trustClientRoots: boolean
+  /** 默认拦截高危敏感路径（~/.ssh、~/.aws、~/.gnupg、~/.mcp-center、系统目录写保护等）。 */
+  protectSensitivePaths: boolean
   /** 目标在授权目录之外时的结论。 */
   outsideRoots: PolicyDecision
   /** 只读目录拒绝写入与删除。 */
@@ -186,6 +200,9 @@ export function defaultPolicy(cwd: string): PolicyConfig {
     defaultDecision: 'ask',
     rules: DEFAULT_RULES.map((rule) => ({ ...rule, match: { ...rule.match } })),
     roots: [{ path: cwd, mode: 'rw' }],
+    rootsMode: 'dynamic',
+    trustClientRoots: true,
+    protectSensitivePaths: true,
     outsideRoots: 'ask',
     enforceReadOnlyRoots: true
   }

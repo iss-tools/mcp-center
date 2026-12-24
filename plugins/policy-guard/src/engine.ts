@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import {
   DECISION_WEIGHT,
@@ -21,7 +22,8 @@ import {
   type PolicyDecision,
   type PolicyMatch,
   type PolicyResult,
-  type PolicyRule
+  type PolicyRule,
+  type RootsMode
 } from './types.js'
 
 export * from './types.js'
@@ -44,6 +46,11 @@ const VERSION = readVersion()
 export { expandHome, resolveUserPath }
 
 const DECISION_LABEL: Record<PolicyDecision, string> = { deny: '拒绝', ask: '询问', allow: '放行' }
+const ROOTS_MODE_LABEL: Record<RootsMode, string> = {
+  dynamic: '动态工作区',
+  strict: '严格白名单',
+  unrestricted: '不限制目录'
+}
 
 const MAX_REGEX_LENGTH = 512
 const MAX_REGEX_CACHE = 500
@@ -118,8 +125,87 @@ function hasUnsafeAllowCommand(command: string): boolean {
   return false
 }
 
+interface SensitiveEntry {
+  path: string
+  writeOnly: boolean
+}
+
+function sensitiveEntries(): SensitiveEntry[] {
+  const home = os.homedir()
+  const entries: SensitiveEntry[] = []
+
+  if (home) {
+    for (const rel of [
+      '.ssh',
+      '.aws',
+      '.gnupg',
+      '.kube',
+      '.docker',
+      '.npmrc',
+      '.netrc',
+      '.git-credentials',
+      '.mcp-center'
+    ]) {
+      entries.push({ path: path.join(home, rel), writeOnly: false })
+    }
+  }
+
+  if (process.platform === 'win32') {
+    const winDir = process.env.SystemRoot || 'C:\\Windows'
+    entries.push({ path: path.join(winDir, 'System32'), writeOnly: true })
+  } else {
+    for (const p of [
+      '/etc/shadow',
+      '/etc/sudoers',
+      '/etc/sudoers.d',
+      '/private/etc/shadow',
+      '/private/etc/sudoers',
+      '/private/etc/sudoers.d',
+      '/root',
+      '/var/root',
+      '/Library/Keychains'
+    ]) {
+      entries.push({ path: p, writeOnly: false })
+    }
+    for (const p of ['/etc', '/private/etc', '/System']) {
+      entries.push({ path: p, writeOnly: true })
+    }
+  }
+
+  return entries
+}
+
+function matchSensitivePath(
+  target: string,
+  operation: string | undefined,
+  explicitRoots: { root: PathRoot; rootPath: string }[],
+  cwd: string
+): string | null {
+  const writing = operation === 'write' || operation === 'delete'
+  for (const entry of sensitiveEntries()) {
+    if (entry.writeOnly && !writing) continue
+    let resolvedSensitive: string
+    try {
+      resolvedSensitive = resolveRealPath(entry.path, cwd)
+    } catch {
+      continue
+    }
+    if (!isInside(resolvedSensitive, target)) continue
+    // 若用户显式把该敏感目录（或其子目录）加入 config.roots，尊重显式授权。
+    const explicitlyAuthorized = explicitRoots.some(
+      ({ rootPath }) => isInside(resolvedSensitive, rootPath) && isInside(rootPath, target)
+    )
+    if (!explicitlyAuthorized) return resolvedSensitive
+  }
+  return null
+}
+
 /** 目标路径落在一堆授权目录里的哪一档；重叠目录按最具体路径优先，同路径只读优先。 */
-function scopeOf(config: PolicyConfig, targetPath: string, cwd: string, operation?: string) {
+function scopeOf(config: PolicyConfig, call: PolicyContext) {
+  const targetPath = call.targetPath!
+  const cwd = call.cwd
+  const operation = call.operation
+
   let target: string
   try {
     target = resolveRealPath(targetPath, cwd)
@@ -133,7 +219,7 @@ function scopeOf(config: PolicyConfig, targetPath: string, cwd: string, operatio
     }
   }
 
-  const matched: { root: PathRoot; rootPath: string }[] = []
+  const explicitResolved: { root: PathRoot; rootPath: string }[] = []
   for (const root of config.roots) {
     let rootPath: string
     try {
@@ -152,18 +238,67 @@ function scopeOf(config: PolicyConfig, targetPath: string, cwd: string, operatio
       }
       continue
     }
-    if (isInside(rootPath, target)) matched.push({ root, rootPath })
+    explicitResolved.push({ root, rootPath })
   }
 
-  if (matched.length > 0) {
-    matched.sort((a, b) => {
+  if (config.protectSensitivePaths !== false) {
+    const blocked = matchSensitivePath(target, operation, explicitResolved, cwd)
+    if (blocked) {
+      return {
+        scope: 'outside' as PathScope,
+        result: {
+          decision: 'deny' as PolicyDecision,
+          reason: `目标位于受保护的敏感路径 ${blocked}，默认禁止访问`
+        }
+      }
+    }
+  }
+
+  const mode: RootsMode = config.rootsMode ?? 'dynamic'
+  const writing = operation === 'write' || operation === 'delete'
+
+  // 汇总有效候选目录：显式配置 roots + 本会话临时信任 + 动态模式下的本地客户端 roots。
+  const candidates: { root: PathRoot; rootPath: string; source: 'config' | 'session' | 'client' }[] = []
+  for (const item of explicitResolved) {
+    if (isInside(item.rootPath, target)) {
+      candidates.push({ ...item, source: 'config' })
+    }
+  }
+
+  if (mode !== 'unrestricted') {
+    for (const dir of call.sessionTrustedRoots ?? []) {
+      try {
+        const rootPath = resolveRealPath(dir, cwd)
+        if (isInside(rootPath, target)) {
+          candidates.push({ root: { path: dir, mode: 'rw' }, rootPath, source: 'session' })
+        }
+      } catch {
+        continue
+      }
+    }
+
+    if (mode === 'dynamic' && config.trustClientRoots !== false && call.clientSource !== 'remote') {
+      for (const dir of call.clientRoots ?? []) {
+        try {
+          const rootPath = resolveRealPath(dir, cwd)
+          if (isInside(rootPath, target)) {
+            candidates.push({ root: { path: dir, mode: 'rw' }, rootPath, source: 'client' })
+          }
+        } catch {
+          continue
+        }
+      }
+    }
+  }
+
+  if (candidates.length > 0) {
+    candidates.sort((a, b) => {
       const depth = b.rootPath.length - a.rootPath.length
       if (depth !== 0) return depth
       if (a.root.mode === b.root.mode) return 0
       return a.root.mode === 'ro' ? -1 : 1
     })
-    const { root, rootPath } = matched[0]
-    const writing = operation === 'write' || operation === 'delete'
+    const { root, rootPath, source } = candidates[0]
     if (root.mode === 'ro' && writing && config.enforceReadOnlyRoots) {
       return {
         scope: 'readonly' as PathScope,
@@ -173,9 +308,20 @@ function scopeOf(config: PolicyConfig, targetPath: string, cwd: string, operatio
         }
       }
     }
+    const sourceLabel = source === 'client' ? '客户端工作区' : source === 'session' ? '本会话信任目录' : '已授权工作区'
     return {
       scope: (root.mode === 'ro' ? 'readonly' : 'inside') as PathScope,
-      result: { decision: 'allow' as PolicyDecision, reason: `目标位于已授权工作区 ${rootPath}（${root.mode}）` }
+      result: { decision: 'allow' as PolicyDecision, reason: `目标位于${sourceLabel} ${rootPath}（${root.mode}）` }
+    }
+  }
+
+  if (mode === 'unrestricted') {
+    return {
+      scope: 'inside' as PathScope,
+      result: {
+        decision: 'allow' as PolicyDecision,
+        reason: `当前为不限制目录模式，允许访问 ${target}`
+      }
     }
   }
 
@@ -278,7 +424,7 @@ function judge(config: PolicyConfig, call: PolicyContext): Judgement {
   }
   steps.push({ label: '结构检查', decision: 'allow', detail: '参数完整' })
 
-  const boundary = call.targetPath ? scopeOf(config, call.targetPath, call.cwd, call.operation) : null
+  const boundary = call.targetPath ? scopeOf(config, call) : null
   if (boundary) {
     steps.push({
       label: `目录边界（${boundary.scope}）`,
@@ -332,6 +478,10 @@ export function explainPolicy(config: PolicyConfig, context: PolicyContext): Exp
 
 function asDecision(value: unknown, fallback: PolicyDecision): PolicyDecision {
   return value === 'allow' || value === 'deny' || value === 'ask' ? value : fallback
+}
+
+function asRootsMode(value: unknown, fallback: RootsMode): RootsMode {
+  return value === 'dynamic' || value === 'strict' || value === 'unrestricted' ? value : fallback
 }
 
 function normalizeMatch(input: PolicyMatch | undefined): PolicyMatch | null {
@@ -416,6 +566,9 @@ export function normalizePolicyConfig(
     defaultDecision: asDecision(input.defaultDecision, 'ask'),
     rules: resolvedRules,
     roots,
+    rootsMode: asRootsMode(input.rootsMode, 'dynamic'),
+    trustClientRoots: input.trustClientRoots !== false,
+    protectSensitivePaths: input.protectSensitivePaths !== false,
     outsideRoots: asDecision(input.outsideRoots, 'ask'),
     enforceReadOnlyRoots: input.enforceReadOnlyRoots !== false
   }
@@ -440,7 +593,7 @@ export function createPolicyGuardPlugin(): CenterPlugin<PolicyConfig> {
         enabled: config.enabled,
         summary: [
           `${config.rules.length} 条规则`,
-          `${config.roots.length} 个授权目录`,
+          ROOTS_MODE_LABEL[config.rootsMode ?? 'dynamic'],
           `未命中：${DECISION_LABEL[config.defaultDecision]}`
         ].join(' · ')
       })

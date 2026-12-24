@@ -3,6 +3,7 @@ import { registerApiKeyRoutes } from './api-keys.js'
 import { registerConfigRoutes } from './config.js'
 import { registerEndpointRoutes } from './endpoints.js'
 import { registerIngressRoutes } from './ingress.js'
+import { registerOAuthRoutes } from './oauth.js'
 import { registerPolicyRoutes } from './policy.js'
 import { registerRelayRoutes } from './relay.js'
 import { registerServerRoutes } from './servers.js'
@@ -18,6 +19,7 @@ export function createApiRouter(): ApiRouter {
   registerPolicyRoutes(router)
   registerEndpointRoutes(router)
   registerApiKeyRoutes(router)
+  registerOAuthRoutes(router)
   registerConfigRoutes(router)
   registerRelayRoutes(router)
   registerIngressRoutes(router)

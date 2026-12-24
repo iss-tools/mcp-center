@@ -55,9 +55,13 @@ export interface BuiltinSource {
  * 每个源有自己的 `serverId`，所以审计日志、工具名前缀、出口里的引用都能区分
  * 是 files 还是 git；它们共用一份 `jobs` 与判定上下文，避免后台任务失联。
  */
-export function createBuiltinSources(mcps: McpPackage[], deps: McpDeps): BuiltinSource[] {
+export function createBuiltinSources(
+  mcps: McpPackage[],
+  deps: McpDeps | ((serverId: string) => McpDeps)
+): BuiltinSource[] {
   return [centerMcpPackage, ...mcps].map((pkg) => {
-    const provider = createMcpProvider([pkg], { ...deps, serverId: pkg.id })
+    const resolvedDeps = typeof deps === 'function' ? deps(pkg.id) : { ...deps, serverId: pkg.id }
+    const provider = createMcpProvider([pkg], { ...resolvedDeps, serverId: pkg.id })
     return { id: pkg.id, provider, dispose: () => provider.dispose() }
   })
 }

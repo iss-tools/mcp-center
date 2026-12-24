@@ -114,6 +114,26 @@ export function registerServerRoutes(router: ApiRouter): void {
     }
   })
 
+  router.add('POST', /^\/api\/servers\/([^/]+)\/oauth\/start$/, async ({ runtime, send }, match) => {
+    const id = decodePathParam(match?.[1], 'MCP ID')
+    try {
+      const result = await runtime.startServerOAuth(id)
+      send(200, { ok: true, ...result })
+    } catch (error) {
+      send(400, { error: messageOf(error) })
+    }
+  })
+
+  router.add('POST', /^\/api\/servers\/([^/]+)\/oauth\/revoke$/, async ({ runtime, send }, match) => {
+    const id = decodePathParam(match?.[1], 'MCP ID')
+    try {
+      await runtime.revokeServerOAuth(id)
+      send(200, { ok: true })
+    } catch (error) {
+      send(400, { error: messageOf(error) })
+    }
+  })
+
   router.add('GET', '/api/catalog', ({ runtime, send }) => {
     send(200, { tools: runtime.gateway.listTools() })
   })

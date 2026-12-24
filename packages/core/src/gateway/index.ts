@@ -1,9 +1,13 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import {
   endpointAllowsTool,
+  principalAllowsTool,
+  principalHasScope,
   sanitizeArguments,
   splitQualifiedTool,
   summarizeToolResult,
+  toPrincipalSummary,
+  type AuthPrincipal,
   type CatalogTool
 } from '@iss-ai/mcp-center-shared'
 import type { AuditStore } from '../audit/logger.js'
@@ -17,8 +21,10 @@ export interface GatewayDeps {
   discovery: Discovery
   pipeline: Pipeline
   logger: AuditStore
-  /** 内置执行器的工作区；网关级拦截拿它当 cwd，而不是网关所在进程的 cwd。 */
+  /** 内置执行器的兜底工作区；客户端未声明 roots 时使用。 */
   workspace(): string
+  /** 当前会话通过审批临时信任的目录列表。 */
+  sessionTrustedRoots?(sessionId?: string): string[]
 }
 
 export interface CallOptions {
@@ -27,6 +33,16 @@ export interface CallOptions {
    * 只对不带出口视图的调用有效——带 view 就是在模拟真实客户端，必须严格。
    */
   debug?: boolean
+  /** 调用来源：本机或远端。 */
+  clientSource?: 'local' | 'remote'
+  /** 调用会话标识。 */
+  sessionId?: string
+  /** 客户端通过 MCP roots/list 声明的工作区目录。 */
+  clientRoots?: string[]
+  /** 显式覆盖本次调用的相对路径基准目录。 */
+  cwd?: string
+  /** 认证通过后的调用主体，用于二次权限收敛与审计。 */
+  principal?: AuthPrincipal
 }
 
 function fail(text: string): CallToolResult {
@@ -47,13 +63,16 @@ export class Gateway {
    * 对外工具列表。传 `view` 时按出口投影（源范围、工具过滤、是否去前缀），
    * 不传就是全量目录——控制台与审计用它看「总共有哪些工具」。
    */
-  listTools(view?: ToolView): CatalogTool[] {
+  listTools(view?: ToolView, principal?: AuthPrincipal): CatalogTool[] {
     const catalog = this.deps.discovery.catalog()
-    return view ? viewTools(view, catalog) : catalog
+    const scoped = view ? viewTools(view, catalog) : catalog
+    if (!principal) return scoped
+    if (!principalHasScope(principal, 'read') && !principalHasScope(principal, 'invoke')) return []
+    return scoped.filter((item) => principalAllowsTool(principal, item.tool, item.serverId))
   }
 
-  toolNames(view?: ToolView): string[] {
-    return this.listTools(view).map((tool) => tool.qualified)
+  toolNames(view?: ToolView, principal?: AuthPrincipal): string[] {
+    return this.listTools(view, principal).map((tool) => tool.qualified)
   }
 
   /**
@@ -110,12 +129,22 @@ export class Gateway {
     if (view && !endpointAllowsTool(view.endpoint, parsed.tool, entry.id)) {
       return fail(`工具 ${parsed.tool} 被子出口 ${view.endpoint.id} 的过滤规则排除`)
     }
+    if (options?.principal) {
+      if (!principalHasScope(options.principal, 'invoke')) {
+        return fail(`当前凭证缺少 invoke 权限，无法调用工具 ${parsed.tool}`)
+      }
+      if (!principalAllowsTool(options.principal, parsed.tool, entry.id)) {
+        return fail(`当前凭证无权调用工具 ${entry.id}__${parsed.tool}`)
+      }
+    }
 
+    const principalSummary = toPrincipalSummary(options?.principal)
     const started = Date.now()
     try {
       // 所有来源走同一条判定。内置执行器会在动手之前把 operation / command /
       // targetPath 补进这次会话再判一次（`pipeline.authorize`），两段结论合并、
       // 审批只排一次；外部上游没有第二段，这里给出的就是最终结论。
+      const effectiveCwd = options?.cwd?.trim() || options?.clientRoots?.[0] || this.deps.workspace()
       const call = {
         serverId: entry.id,
         serverName: entry.name,
@@ -123,7 +152,12 @@ export class Gateway {
         tool: parsed.tool,
         qualifiedTool: qualified,
         arguments: args ?? {},
-        cwd: this.deps.workspace()
+        cwd: effectiveCwd,
+        clientSource: options?.clientSource,
+        sessionId: options?.sessionId,
+        clientRoots: options?.clientRoots,
+        sessionTrustedRoots: this.deps.sessionTrustedRoots?.(options?.sessionId),
+        principal: principalSummary
       }
 
       const result = await this.deps.pipeline.run(call, async () => {
@@ -139,6 +173,7 @@ export class Gateway {
           operation: 'execute',
           arguments: sanitizeArguments(args),
           result: summarizeToolResult(result),
+          principal: principalSummary,
           message: result.isError ? 'MCP 工具返回错误' : 'MCP 工具调用完成',
           durationMs: Date.now() - started
         })

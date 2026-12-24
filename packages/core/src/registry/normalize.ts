@@ -1,4 +1,11 @@
-import { SERVER_ID_PATTERN, TOOL_SEPARATOR, type ServerEntry, type ServerTransport } from '@iss-ai/mcp-center-shared'
+import {
+  SERVER_ID_PATTERN,
+  TOOL_SEPARATOR,
+  normalizeEndpointAuth,
+  type ServerEntry,
+  type ServerTransport,
+  type UpstreamAuth
+} from '@iss-ai/mcp-center-shared'
 
 export const DEFAULT_TIMEOUT_MS = 120_000
 const MIN_TIMEOUT_MS = 1_000
@@ -132,7 +139,9 @@ export function parseServerInput(
     updatedAt: now
   }
 
-  if (transport === 'stdio') {
+  if (transport === 'builtin') {
+    entry.env = given('env') ? stringMap(input.env) : options.previous?.env
+  } else if (transport === 'stdio') {
     const command = text(input.command) ?? options.previous?.command
     if (!command) throw new Error('stdio 的 MCP 需要 command')
     entry.command = command
@@ -144,12 +153,73 @@ export function parseServerInput(
     if (!url || !isHttpUrl(url)) throw new Error('http / sse 的 MCP 需要合法的 http(s) 地址')
     entry.url = url
     entry.headers = given('headers') ? stringMap(input.headers) : options.previous?.headers
+    const auth = given('auth') ? parseUpstreamAuth(input.auth, options.previous?.auth) : options.previous?.auth
+    if (auth) entry.auth = auth
   }
+
+  const exitAuth = given('exitAuth')
+    ? normalizeEndpointAuth(input.exitAuth, options.previous?.exitAuth)
+    : options.previous?.exitAuth
+  if (exitAuth) entry.exitAuth = exitAuth
 
   const timeoutMs = given('timeoutMs') ? parseOptionalTimeout(input.timeoutMs) : options.previous?.timeoutMs
   if (timeoutMs !== undefined) entry.timeoutMs = timeoutMs
 
   return entry
+}
+
+function parseUpstreamAuth(raw: unknown, previous?: UpstreamAuth): UpstreamAuth | undefined {
+  if (raw === null || raw === undefined) return undefined
+  if (typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const obj = raw as Record<string, unknown>
+  const type = typeof obj.type === 'string' ? obj.type.trim() : ''
+  if (!type || type === 'none') return undefined
+  if (type === 'bearer') {
+    const prevToken = previous?.type === 'bearer' ? previous.token : undefined
+    const token = text(obj.token) ?? prevToken
+    if (!token) throw new Error('Bearer 认证需要 token')
+    return { type: 'bearer', token }
+  }
+  if (type === 'api-key') {
+    const prevVal = previous?.type === 'api-key' ? previous.value : undefined
+    const value = text(obj.value) ?? prevVal
+    if (!value) throw new Error('API Key 认证需要 value')
+    const location = obj.in === 'query' ? 'query' : 'header'
+    const header = text(obj.header)
+    const prefix = text(obj.prefix)
+    const queryParam = text(obj.queryParam)
+    return {
+      type: 'api-key',
+      in: location,
+      value,
+      ...(header ? { header } : {}),
+      ...(prefix ? { prefix } : {}),
+      ...(queryParam ? { queryParam } : {})
+    }
+  }
+  if (type === 'basic') {
+    const prevUser = previous?.type === 'basic' ? previous.username : undefined
+    const prevPass = previous?.type === 'basic' ? previous.password : undefined
+    const username = text(obj.username) ?? prevUser
+    const password = typeof obj.password === 'string' && obj.password !== '' ? obj.password : prevPass
+    if (!username) throw new Error('Basic 认证需要 username')
+    return { type: 'basic', username, password: password ?? '' }
+  }
+  if (type === 'oauth') {
+    const prevSecret = previous?.type === 'oauth' ? previous.clientSecret : undefined
+    const clientId = text(obj.clientId)
+    const clientSecret = Object.prototype.hasOwnProperty.call(obj, 'clientSecret') ? text(obj.clientSecret) : prevSecret
+    const scopes = stringList(obj.scopes)
+    const redirectUrl = text(obj.redirectUrl)
+    return {
+      type: 'oauth',
+      ...(clientId ? { clientId } : {}),
+      ...(clientSecret ? { clientSecret } : {}),
+      ...(scopes ? { scopes } : {}),
+      ...(redirectUrl ? { redirectUrl } : {})
+    }
+  }
+  throw new Error(`不支持的上游认证方式：${type}`)
 }
 
 function parseOptionalTimeout(value: unknown): number | undefined {
@@ -174,4 +244,28 @@ export function normalizeServers(raw: unknown, fallback: ServerEntry[]): ServerE
     }
   }
   return entries
+}
+
+/**
+ * 将应用新装配的内置源补齐到已有 `servers` 列表中：
+ * - 已存在同 id 项（无论 builtin 还是外部）保持原样；
+ * - 记录在 `removedBuiltins` 中的视为用户主动移除，不再补回；
+ * - 其余新内置源按默认配置追加到列表末尾。
+ */
+export function mergeNewBuiltins(
+  servers: ServerEntry[],
+  builtins: readonly BuiltinSourceDescriptor[],
+  removedBuiltins: readonly string[] = [],
+  now = new Date().toISOString()
+): { servers: ServerEntry[]; added: string[] } {
+  if (builtins.length === 0) return { servers, added: [] }
+  const existingIds = new Set(servers.map((entry) => entry.id))
+  const removedIds = new Set(removedBuiltins)
+  const missing = builtins.filter((source) => !existingIds.has(source.id) && !removedIds.has(source.id))
+  if (missing.length === 0) return { servers, added: [] }
+  const appended = defaultServers(now, missing)
+  return {
+    servers: [...servers, ...appended],
+    added: appended.map((entry) => entry.id)
+  }
 }

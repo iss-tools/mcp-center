@@ -17,7 +17,12 @@ import {
 } from '@iss-ai/mcp-center-shared'
 import { configPath } from '@iss-ai/mcp-center-shared/node'
 import type { PluginHost } from '@iss-ai/mcp-center-plugin-sdk'
-import { defaultServers, normalizeServers, type BuiltinSourceDescriptor } from '../registry/normalize.js'
+import {
+  defaultServers,
+  mergeNewBuiltins,
+  normalizeServers,
+  type BuiltinSourceDescriptor
+} from '../registry/normalize.js'
 
 export { normalizePublicOrigin } from '@iss-ai/mcp-center-shared'
 export { centerHome, configPath } from '@iss-ai/mcp-center-shared/node'
@@ -161,6 +166,19 @@ export function defaultConfig(ctx: ConfigContext, workspace = resolveDefaultWork
   }
 }
 
+function normalizeRemovedBuiltins(value: unknown, fallback?: string[]): string[] | undefined {
+  const source = Array.isArray(value) ? value : fallback
+  if (!Array.isArray(source)) return undefined
+  const unique = Array.from(
+    new Set(
+      source
+        .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+        .map((item) => item.trim().toLowerCase())
+    )
+  )
+  return unique.length > 0 ? unique : undefined
+}
+
 export function normalizeConfig(input: unknown, fallback: AppConfig, ctx: ConfigContext): AppConfig {
   const raw = (input && typeof input === 'object' ? input : {}) as Partial<AppConfig>
   const workspace = normalizeWorkspace(raw.workspace, fallback.workspace)
@@ -171,6 +189,7 @@ export function normalizeConfig(input: unknown, fallback: AppConfig, ctx: Config
   })
 
   const servers = normalizeServers(raw.servers, fallback.servers)
+  const removedBuiltins = normalizeRemovedBuiltins(raw.removedBuiltins, fallback.removedBuiltins)
   const endpoints = normalizeEndpoints(
     raw.endpoints,
     fallback.endpoints.length > 0 ? fallback.endpoints : defaultEndpoints()
@@ -195,6 +214,7 @@ export function normalizeConfig(input: unknown, fallback: AppConfig, ctx: Config
     relayTimeoutMs: clampNumber(raw.relayTimeoutMs, fallback.relayTimeoutMs, 5_000, 600_000),
     maxOutputChars: clampNumber(raw.maxOutputChars, fallback.maxOutputChars, 2_000, 200_000),
     servers,
+    ...(removedBuiltins ? { removedBuiltins } : {}),
     endpoints,
     ingress,
     apiKeys: normalizeApiKeys(raw.apiKeys ?? fallback.apiKeys),
@@ -226,7 +246,18 @@ export function loadConfig(ctx: ConfigContext, customPath?: string): AppConfig {
 
   try {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown
-    return normalizeConfig(parsed, fallback, ctx)
+    const normalized = normalizeConfig(parsed, fallback, ctx)
+    const merged = mergeNewBuiltins(normalized.servers, ctx.builtins, normalized.removedBuiltins)
+    if (merged.added.length > 0) {
+      const updated: AppConfig = {
+        ...normalized,
+        servers: merged.servers,
+        updatedAt: new Date().toISOString()
+      }
+      saveConfig(updated, file)
+      return updated
+    }
+    return normalized
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     // 不直接丢掉用户的配置：先留一份备份，避免下次保存时把原始内容永久覆盖。

@@ -1,5 +1,9 @@
+import { getSharedTranslator } from '../../translate.js'
 import { readJsonBody } from '../body.js'
 import type { ApiRouter } from '../router.js'
+
+const MAX_TRANSLATE_ITEMS = 200
+const MAX_TRANSLATE_TEXT_LEN = 4_000
 
 function asArguments(value: unknown): Record<string, unknown> | undefined {
   if (value === undefined || value === null) return {}
@@ -48,8 +52,31 @@ export function registerToolRoutes(router: ApiRouter): void {
     })
   })
 
+  router.add('POST', '/api/tools/translate', async ({ req, send }) => {
+    const body = await readJsonBody<{ targetLang?: unknown; texts?: unknown }>(req)
+    const targetLang = typeof body.targetLang === 'string' ? body.targetLang.trim() : ''
+    if (!targetLang || targetLang.length > 16) {
+      send(400, { error: 'targetLang 必填且长度不超过 16' })
+      return
+    }
+    if (!Array.isArray(body.texts)) {
+      send(400, { error: 'texts 必须是字符串数组' })
+      return
+    }
+    if (body.texts.length > MAX_TRANSLATE_ITEMS) {
+      send(400, { error: `单次最多翻译 ${MAX_TRANSLATE_ITEMS} 条文本` })
+      return
+    }
+    const texts = body.texts.map((item) => (typeof item === 'string' ? item.slice(0, MAX_TRANSLATE_TEXT_LEN) : ''))
+    const result = await getSharedTranslator().translate(targetLang, texts)
+    send(200, result)
+  })
+
   router.add('POST', '/api/tools/call', async ({ req, runtime, send }) => {
-    const body = await readJsonBody<{ endpoint?: string; server?: string; tool?: string; arguments?: unknown }>(req)
+    const body = await readJsonBody<{ endpoint?: string; server?: string; tool?: string; arguments?: unknown }>(
+      req,
+      30 * 1024 * 1024
+    )
     const tool = (body.tool ?? '').trim()
     if (!tool) {
       send(400, { error: 'tool 必填：工具名（出口视角下是客户端看到的名字）' })

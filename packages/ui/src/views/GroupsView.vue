@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, reactive, ref } from 'vue'
 import { endpointAllowsTool, isHighRiskTool, qualifyTool, type Endpoint } from '@iss-ai/mcp-center-shared'
-import { KeyRound, Layers, Plug, Plus, RefreshCw, Trash2, Waypoints } from 'lucide-vue-next'
+import { KeyRound, Layers, Lock, Plug, Plus, RefreshCw, Trash2, Waypoints } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Modal } from '@/components/ui/modal'
@@ -11,7 +11,7 @@ import { useCenter } from '@/composables/useCenter'
 import { useI18n } from '@/composables/useI18n'
 import { confirmDelete } from '@/lib/confirm'
 import { localizedServerName } from '@/lib/i18n-entities'
-import type { EndpointNaming, EndpointSummary } from '@/types'
+import type { EndpointAuthMode, EndpointNaming, EndpointSummary } from '@/types'
 
 const AccessGuide = defineAsyncComponent(() => import('@/components/AccessGuide.vue'))
 
@@ -74,6 +74,8 @@ interface Draft {
   mcps: string[]
   allSources: boolean
   naming: EndpointNaming
+  authMode: EndpointAuthMode
+  allowOAuth: boolean
   dedicatedChannel: boolean
   hasExistingChannel: boolean
   enabled: boolean
@@ -87,6 +89,8 @@ const emptyDraft = (): Draft => ({
   mcps: [],
   allSources: false,
   naming: 'auto',
+  authMode: 'local-open',
+  allowOAuth: true,
   dedicatedChannel: false,
   hasExistingChannel: false,
   enabled: true,
@@ -96,6 +100,12 @@ const emptyDraft = (): Draft => ({
 const namingOptions = computed<SelectOption<EndpointNaming>[]>(() => [
   { value: 'auto', label: t('groups.form.namingAuto') },
   { value: 'qualified', label: t('groups.form.namingQualified') }
+])
+
+const authModeOptions = computed<SelectOption<EndpointAuthMode>[]>(() => [
+  { value: 'local-open', label: t('groups.auth.localOpen') },
+  { value: 'required', label: t('groups.auth.required') },
+  { value: 'none', label: t('groups.auth.none') }
 ])
 
 const draft = reactive<Draft>(emptyDraft())
@@ -160,6 +170,8 @@ function openEdit(group: EndpointSummary): void {
     mcps: [...group.sources],
     allSources: group.allSources,
     naming: group.naming === 'qualified' ? 'qualified' : 'auto',
+    authMode: group.auth?.mode ?? 'local-open',
+    allowOAuth: group.auth?.allowOAuth ?? true,
     dedicatedChannel: Boolean(group.channel),
     hasExistingChannel: Boolean(group.channel),
     enabled: group.enabled,
@@ -220,6 +232,7 @@ async function submit(): Promise<void> {
     description: draft.description.trim() || undefined,
     sources: draft.allSources ? '*' : draft.mcps,
     naming: draft.naming,
+    auth: { mode: draft.authMode, allowOAuth: draft.allowOAuth },
     enabled: draft.enabled,
     tools: deny.length > 0 ? { allow: [], deny } : null
   }
@@ -339,6 +352,19 @@ async function remove(group: EndpointSummary): Promise<void> {
                 {{ group.naming === 'flat' ? t('groups.namingFlat') : t('groups.namingQualified') }}
               </span>
               <span
+                v-if="group.auth?.mode === 'required'"
+                class="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] text-amber-700"
+              >
+                <Lock class="h-2.5 w-2.5" />
+                {{ t('groups.auth.requiredBadge') }}
+              </span>
+              <span
+                v-else-if="group.auth?.mode === 'none'"
+                class="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] text-rose-700"
+              >
+                {{ t('groups.auth.noneBadge') }}
+              </span>
+              <span
                 v-if="group.channel"
                 class="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] text-indigo-700"
                 :title="t('groups.dedicatedChannelTooltip')"
@@ -444,6 +470,20 @@ async function remove(group: EndpointSummary): Promise<void> {
         <div class="block">
           <span class="text-xs font-medium text-muted-foreground">{{ t('groups.form.naming') }}</span>
           <Select v-model="draft.naming" :options="namingOptions" class="mt-1.5" />
+        </div>
+        <div class="block">
+          <span class="text-xs font-medium text-muted-foreground">{{ t('groups.auth.label') }}</span>
+          <Select v-model="draft.authMode" :options="authModeOptions" class="mt-1.5" />
+        </div>
+        <div
+          v-if="draft.authMode !== 'none'"
+          class="flex items-center justify-between rounded-lg border px-4 py-2.5 sm:col-span-2"
+        >
+          <div>
+            <p class="text-xs font-medium">{{ t('groups.auth.allowOAuthTitle') }}</p>
+            <p class="text-[11px] text-muted-foreground">{{ t('groups.auth.allowOAuthDesc') }}</p>
+          </div>
+          <Switch v-model="draft.allowOAuth" />
         </div>
         <div class="flex items-center justify-between rounded-lg border px-4 py-2.5 sm:col-span-2">
           <div>

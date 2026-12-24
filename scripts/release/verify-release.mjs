@@ -72,7 +72,7 @@ const rootVersion = rootPkg?.version
 if (!rootVersion) fail('根 package.json 缺少 version 字段')
 else if (!SEMVER.test(rootVersion)) fail(`根 package.json version「${rootVersion}」不是合法 semver`)
 
-const electronDir = resolve(root, 'apps/electron')
+const lockstepPrivateDirs = new Set([resolve(root, 'apps/electron'), resolve(root, 'apps/tauri')])
 const independent = []
 for (const dir of workspaceDirs()) {
   const pkg = readJson(join(dir, 'package.json'))
@@ -81,13 +81,30 @@ for (const dir of workspaceDirs()) {
   if (!pkg.version) fail(`${name} 缺少 version 字段`)
   else if (!SEMVER.test(pkg.version)) fail(`${name} 的 version「${pkg.version}」不是合法 semver`)
   else if (rootVersion && pkg.version !== rootVersion) {
-    if (resolve(dir) === electronDir || pkg.private !== true) {
+    if (lockstepPrivateDirs.has(resolve(dir)) || pkg.private !== true) {
       fail(
         `${name} 版本（${pkg.version}）与根 package.json 版本（${rootVersion}）不一致，请先执行 pnpm run sync:version`
       )
     } else {
       independent.push(`${name}@${pkg.version}`)
     }
+  }
+}
+
+// 校验 Tauri 的 tauri.conf.json 与 Cargo.toml 版本一致
+const tauriConfPath = join(root, 'apps/tauri/src-tauri/tauri.conf.json')
+if (rootVersion && existsSync(tauriConfPath)) {
+  const conf = readJson(tauriConfPath)
+  if (conf && conf.version !== rootVersion) {
+    fail(`apps/tauri/src-tauri/tauri.conf.json 版本（${conf.version}）与根版本（${rootVersion}）不一致`)
+  }
+}
+const cargoTomlPath = join(root, 'apps/tauri/src-tauri/Cargo.toml')
+if (rootVersion && existsSync(cargoTomlPath)) {
+  const raw = readFileSync(cargoTomlPath, 'utf8')
+  const matchedCargo = /^version\s*=\s*"([^"]+)"/m.exec(raw)
+  if (matchedCargo && matchedCargo[1] !== rootVersion) {
+    fail(`apps/tauri/src-tauri/Cargo.toml 版本（${matchedCargo[1]}）与根版本（${rootVersion}）不一致`)
   }
 }
 if (independent.length > 0) {

@@ -4,7 +4,14 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { CommandHistoryStore, pruneExpiredCommands } from '../src/audit/commands.js'
 import { AuditLogger, pruneExpiredLogs } from '../src/audit/logger.js'
-import { defaultConfig, normalizeConfig, resolveDefaultWorkspace, type ConfigContext } from '../src/config/index.js'
+import {
+  defaultConfig,
+  loadConfig,
+  normalizeConfig,
+  resolveDefaultWorkspace,
+  saveConfig,
+  type ConfigContext
+} from '../src/config/index.js'
 import { defaultServers } from '../src/registry/normalize.js'
 import { testHost } from './support/host.js'
 
@@ -255,6 +262,33 @@ describe('配置归一化', () => {
       const now = Date.parse('2026-12-12T12:00:00.000Z')
       expect(pruneExpiredCommands(dir, 30, now)).toBe(1)
       expect(store.dates()).toEqual(['2026-12-12'])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('loadConfig 自动补齐新增的内置 MCP 并尊重 removedBuiltins', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-config-builtins-'))
+    const file = path.join(dir, 'config.json')
+    try {
+      const initial = defaultConfig({ host: testHost, builtins: [{ id: 'files', name: '文件工具集' }] }, workspace)
+      saveConfig({ ...initial, removedBuiltins: ['git'] }, file)
+
+      const upgraded = loadConfig(
+        {
+          host: testHost,
+          builtins: [
+            { id: 'files', name: '文件工具集' },
+            { id: 'git', name: 'Git 工具集' },
+            { id: 'search', name: '网页搜索工具集' }
+          ]
+        },
+        file
+      )
+
+      expect(upgraded.servers.map((entry) => entry.id)).toEqual(['files', 'search'])
+      const persisted = JSON.parse(fs.readFileSync(file, 'utf8')) as { servers: Array<{ id: string }> }
+      expect(persisted.servers.map((entry) => entry.id)).toEqual(['files', 'search'])
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

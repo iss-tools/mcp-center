@@ -10,7 +10,7 @@ import {
   playApprovalSound,
   setApprovalSoundEnabled
 } from '@/lib/approval-sound'
-import { getDesktopBridge, type ApprovalRequest } from '@/types'
+import { getDesktopBridge, type ApprovalGrantRoot, type ApprovalRequest } from '@/types'
 
 const props = defineProps<{
   activeTab: string
@@ -139,13 +139,13 @@ async function toggleSound(): Promise<void> {
   if (!saved) center.showToast(next ? t('approvals.popup.soundOnLocal') : t('approvals.popup.soundOffLocal'))
 }
 
-async function handleDecision(id: string, decision: 'allow' | 'deny'): Promise<void> {
+async function handleDecision(id: string, decision: 'allow' | 'deny', grantRoot?: ApprovalGrantRoot): Promise<void> {
   if (resolvingIds.value.has(id)) return
   const next = new Set(resolvingIds.value)
   next.add(id)
   resolvingIds.value = next
   try {
-    await center.resolveApproval(id, decision)
+    await center.resolveApproval(id, decision, grantRoot)
   } finally {
     const cleaned = new Set(resolvingIds.value)
     cleaned.delete(id)
@@ -335,16 +335,36 @@ watch(stackEl, (el) => {
               {{ item.cwd }}
             </span>
 
-            <div class="flex shrink-0 items-center gap-2">
+            <div class="flex flex-wrap items-center justify-end gap-1.5">
               <Button
                 variant="outline"
                 size="sm"
-                class="h-7 px-2.5 text-xs text-rose-600"
+                class="h-7 px-2 text-xs text-rose-600"
                 :disabled="resolvingIds.has(item.id)"
                 @click="handleDecision(item.id, 'deny')"
               >
                 <X class="h-3.5 w-3.5" />
                 {{ t('approvals.deny') }}
+              </Button>
+              <Button
+                v-if="item.targetPath"
+                variant="outline"
+                size="sm"
+                class="h-7 px-2 text-[11px]"
+                :disabled="resolvingIds.has(item.id)"
+                @click="handleDecision(item.id, 'allow', { scope: 'session' })"
+              >
+                {{ t('approvals.trustSessionDir') }}
+              </Button>
+              <Button
+                v-if="item.targetPath"
+                variant="outline"
+                size="sm"
+                class="h-7 px-2 text-[11px]"
+                :disabled="resolvingIds.has(item.id)"
+                @click="handleDecision(item.id, 'allow', { scope: 'permanent' })"
+              >
+                {{ t('approvals.trustPermanentDir') }}
               </Button>
               <Button
                 size="sm"

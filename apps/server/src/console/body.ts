@@ -12,14 +12,16 @@ export class HttpError extends Error {
 
 const MAX_BODY_BYTES = 1_000_000
 
-export async function readBody(req: http.IncomingMessage): Promise<string> {
+export async function readBody(req: http.IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<string> {
   const chunks: Buffer[] = []
   let bytes = 0
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8')
     bytes += buf.byteLength
-    // 1MB 字节上限；控制台只提交配置与小段 JSON，不需要更大。
-    if (bytes > MAX_BODY_BYTES) throw new HttpError(413, '请求体过大（上限 1MB）')
+    if (bytes > maxBytes) {
+      const mb = Math.round((maxBytes / (1024 * 1024)) * 10) / 10
+      throw new HttpError(413, `请求体过大（上限 ${mb}MB）`)
+    }
     chunks.push(buf)
   }
   return Buffer.concat(chunks).toString('utf8')
@@ -43,8 +45,8 @@ export function clampLimit(raw: string | null, fallback = 200, min = 1, max = 20
 }
 
 /** Parse a JSON body, mapping syntax errors to 400 instead of a blanket 500. */
-export async function readJsonBody<T>(req: http.IncomingMessage): Promise<T> {
-  const text = await readBody(req)
+export async function readJsonBody<T>(req: http.IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<T> {
+  const text = await readBody(req, maxBytes)
   if (!text.trim()) return {} as T
   try {
     return JSON.parse(text) as T

@@ -73,7 +73,7 @@ if (!body) {
   process.exit(1)
 }
 
-const output = compareUrl ? `${body}\n\n**完整对比**：${compareUrl}\n` : `${body}\n`
+const output = compareUrl ? `${body}\n\n**Full Changelog**: ${compareUrl}\n` : `${body}\n`
 const outArg = argValue('--out')
 
 if (outArg) {

@@ -2,6 +2,7 @@ import {
   DEFAULT_API_ENDPOINTS,
   McpCenterApiError,
   type ApiKeyPublic,
+  type ApprovalGrantRoot,
   type CenterApi,
   type CenterApiEndpoints,
   type CenterApiOptions,
@@ -16,12 +17,16 @@ import {
   type IngressStatus,
   type McpProbeInput,
   type McpProbeResult,
+  type OAuthGrantPublic,
+  type PendingOAuthAuthorization,
   type PolicyEvaluateInput,
   type PolicyExplain,
   type PolicyStat,
   type SaveConfigResponse,
   type ToolCallInput,
   type ToolCallResponse,
+  type ToolTranslateInput,
+  type ToolTranslateResponse,
   type ApprovalRequest
 } from '@iss-ai/mcp-center-shared'
 
@@ -107,10 +112,10 @@ export function createControlApi(options: CenterApiOptions = {}): CenterApi {
         method: 'PUT',
         body: JSON.stringify(patch)
       }),
-    resolveApproval: (id: string, decision: 'allow' | 'deny') =>
+    resolveApproval: (id: string, decision: 'allow' | 'deny', grantRoot?: ApprovalGrantRoot) =>
       request<CenterOkResponse>(endpoints.resolveApproval(id), {
         method: 'POST',
-        body: JSON.stringify({ decision })
+        body: JSON.stringify(grantRoot ? { decision, grantRoot } : { decision })
       }),
     relayAction: (action: 'connect' | 'disconnect' | 'reconnect') =>
       request<CenterOkResponse>(endpoints.relayAction(action), { method: 'POST' }),
@@ -164,6 +169,9 @@ export function createControlApi(options: CenterApiOptions = {}): CenterApi {
       }),
     removeServer: (id: string) => request<CenterOkResponse>(endpoints.serverById(id), { method: 'DELETE' }),
     refreshServer: (id: string) => request<CenterOkResponse>(endpoints.refreshServer(id), { method: 'POST' }),
+    startServerOAuth: (id: string) =>
+      request<{ ok: boolean; authUrl?: string; status?: string }>(endpoints.serverOAuthStart(id), { method: 'POST' }),
+    revokeServerOAuth: (id: string) => request<CenterOkResponse>(endpoints.serverOAuthRevoke(id), { method: 'POST' }),
     addEndpoint: (input: Record<string, unknown>) =>
       request<CenterOkResponse>(endpoints.endpoints, { method: 'POST', body: JSON.stringify(input) }),
     updateEndpoint: (id: string, patch: Record<string, unknown>) =>
@@ -178,6 +186,12 @@ export function createControlApi(options: CenterApiOptions = {}): CenterApi {
       request<EndpointToolsPayload>(`${endpoints.tools}?endpoint=${encodeURIComponent(endpointId)}`),
     callTool: (input: ToolCallInput, requestOptions?: { signal?: AbortSignal }) =>
       request<ToolCallResponse>(endpoints.callTool, {
+        method: 'POST',
+        body: JSON.stringify(input),
+        signal: requestOptions?.signal
+      }),
+    translateTools: (input: ToolTranslateInput, requestOptions?: { signal?: AbortSignal }) =>
+      request<ToolTranslateResponse>(endpoints.translateTools, {
         method: 'POST',
         body: JSON.stringify(input),
         signal: requestOptions?.signal
@@ -201,6 +215,14 @@ export function createControlApi(options: CenterApiOptions = {}): CenterApi {
       }),
     removeApiKey: (id: string) =>
       request<{ ok: boolean; key: ApiKeyPublic }>(endpoints.apiKeyById(id), { method: 'DELETE' }),
+    listOAuthGrants: () => request<{ grants: OAuthGrantPublic[] }>(endpoints.oauthGrants),
+    revokeOAuthGrant: (id: string) => request<CenterOkResponse>(endpoints.oauthGrantById(id), { method: 'DELETE' }),
+    listPendingOAuth: () => request<{ pending: PendingOAuthAuthorization[] }>(endpoints.oauthPending),
+    resolvePendingOAuth: (id: string, decision: 'approve' | 'deny') =>
+      request<CenterOkResponse>(endpoints.oauthResolvePending(id), {
+        method: 'POST',
+        body: JSON.stringify({ decision })
+      }),
     getOpenApiSpec: <T = Record<string, unknown>>() => request<T>(endpoints.openApiSpec)
   }
 }

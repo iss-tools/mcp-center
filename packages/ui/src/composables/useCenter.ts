@@ -15,6 +15,7 @@ import {
 } from '@/lib/api'
 import type {
   AppConfig,
+  ApprovalGrantRoot,
   ApprovalRequest,
   CommandHistoryPayload,
   EndpointToolsPayload,
@@ -24,7 +25,9 @@ import type {
   PolicyStat,
   ServerEntry,
   StatePayload,
-  ToolCallResponse
+  ToolCallResponse,
+  ToolTranslateInput,
+  ToolTranslateResponse
 } from '@/types'
 
 export interface CenterClientOptions extends CenterApiOptions {
@@ -302,13 +305,19 @@ export function createCenterClient(options: CenterClientOptions = {}) {
     })
   }
 
-  async function resolveApproval(id: string, decision: 'allow' | 'deny'): Promise<void> {
+  async function resolveApproval(id: string, decision: 'allow' | 'deny', grantRoot?: ApprovalGrantRoot): Promise<void> {
     const { t } = useI18n()
     await withBusy(async () => {
       try {
-        await api.resolveApproval(id, decision)
+        await api.resolveApproval(id, decision, grantRoot)
         pending.value = pending.value.filter((item) => item.id !== id)
-        showToast(decision === 'allow' ? t('toast.approvalAllowed') : t('toast.approvalDenied'))
+        if (decision === 'allow' && grantRoot?.scope === 'session') {
+          showToast(t('toast.approvalAllowedSessionRoot'))
+        } else if (decision === 'allow' && grantRoot?.scope === 'permanent') {
+          showToast(t('toast.approvalAllowedPermanentRoot'))
+        } else {
+          showToast(decision === 'allow' ? t('toast.approvalAllowed') : t('toast.approvalDenied'))
+        }
       } catch (cause) {
         showToast(cause instanceof Error ? cause.message : t('toast.handleFailed'))
       }
@@ -548,6 +557,13 @@ export function createCenterClient(options: CenterClientOptions = {}) {
     return api.callTool(input, requestOptions)
   }
 
+  async function translateTools(
+    input: ToolTranslateInput,
+    requestOptions?: { signal?: AbortSignal }
+  ): Promise<ToolTranslateResponse> {
+    return api.translateTools(input, requestOptions)
+  }
+
   async function evaluatePolicy(input: {
     serverId?: string
     tool: string
@@ -643,6 +659,7 @@ export function createCenterClient(options: CenterClientOptions = {}) {
     removeEndpoint,
     endpointTools,
     callTool,
+    translateTools,
     evaluatePolicy,
     policyStats,
     copyText,

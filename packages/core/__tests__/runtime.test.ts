@@ -93,3 +93,100 @@ describe('CenterRuntime 安全与一致性修复', () => {
     expect(runtime.config.servers.some((item) => item.id === added.id)).toBe(true)
   })
 })
+
+describe('动态工作区与审批即时授权', () => {
+  it('会话级信任目录按 sessionId 隔离，并在 clearSessionTrustedRoots 后清理', () => {
+    const runtime = createRuntime()
+    const dirA = path.join(tmp, 'proj-a')
+    const dirB = path.join(tmp, 'proj-b')
+    fs.mkdirSync(dirA, { recursive: true })
+    fs.mkdirSync(dirB, { recursive: true })
+
+    runtime.trustRootForSession('sess-1', dirA)
+    runtime.trustRootForSession('sess-2', dirB)
+
+    expect(runtime.getSessionTrustedRoots('sess-1')).toEqual([path.resolve(dirA)])
+    expect(runtime.getSessionTrustedRoots('sess-2')).toEqual([path.resolve(dirB)])
+    expect(runtime.getSessionTrustedRoots()).toEqual([])
+
+    runtime.clearSessionTrustedRoots('sess-1')
+    expect(runtime.getSessionTrustedRoots('sess-1')).toEqual([])
+    expect(runtime.getSessionTrustedRoots('sess-2')).toEqual([path.resolve(dirB)])
+  })
+
+  it('resolveApproval 支持本会话信任目录与永久信任目录', async () => {
+    const runtime = createRuntime()
+    const projDir = path.join(tmp, 'external-proj')
+    const filePath = path.join(projDir, 'src', 'index.ts')
+    fs.mkdirSync(path.dirname(filePath), { recursive: true })
+    fs.writeFileSync(filePath, 'export {}')
+
+    // 本会话信任目录（针对文件路径，自动取其父目录）
+    const req1 = runtime.approvals.request(
+      {
+        serverId: 'files',
+        tool: 'fs_read',
+        operation: 'read',
+        cwd: tmp,
+        arguments: { path: filePath },
+        targetPath: filePath,
+        reason: '目录外',
+        sessionId: 'http:sess-a',
+        clientSource: 'local'
+      },
+      5_000
+    )
+    expect(runtime.resolveApproval(req1.approval.id, true, { scope: 'session' })?.status).toBe('allowed')
+    expect(await req1.wait).toBe(true)
+    expect(runtime.getSessionTrustedRoots('http:sess-a')).toEqual([path.dirname(filePath)])
+
+    // 永久信任目录（写入 policy-guard.roots 并持久化）
+    const req2 = runtime.approvals.request(
+      {
+        serverId: 'files',
+        tool: 'fs_write',
+        operation: 'write',
+        cwd: tmp,
+        arguments: { path: projDir },
+        targetPath: projDir,
+        reason: '目录外',
+        sessionId: 'http:sess-b',
+        clientSource: 'local'
+      },
+      5_000
+    )
+    expect(runtime.resolveApproval(req2.approval.id, true, { scope: 'permanent' })?.status).toBe('allowed')
+    expect(await req2.wait).toBe(true)
+    const policy = runtime.config.plugins['policy-guard'] as
+      { roots?: Array<{ path: string; mode: string }> } | undefined
+    expect(policy?.roots?.some((r) => path.resolve(r.path) === path.resolve(projDir) && r.mode === 'rw')).toBe(true)
+  })
+
+  it('无 sessionId 的临时授权不会泄露给具名会话，且永久信任会将已有 ro 根原地升级为 rw', () => {
+    const runtime = createRuntime()
+    const defaultDir = path.join(tmp, 'default-only')
+    const roDir = path.join(tmp, 'ro-proj')
+    fs.mkdirSync(defaultDir, { recursive: true })
+    fs.mkdirSync(roDir, { recursive: true })
+
+    // 写入 __default__ 桶不应污染具名会话（尤其是 relay 远端会话）
+    runtime.trustRootForSession(undefined, defaultDir)
+    expect(runtime.getSessionTrustedRoots(undefined)).toEqual([path.resolve(defaultDir)])
+    expect(runtime.getSessionTrustedRoots('relay:default')).toEqual([])
+
+    // 预先把 roDir 配为 ro，再执行永久信任：应原地升级为 rw 且不重复
+    runtime.updateConfig({
+      plugins: {
+        'policy-guard': {
+          roots: [{ path: roDir, mode: 'ro' }]
+        }
+      }
+    })
+    runtime.trustRootPermanently(roDir)
+    const policy = runtime.config.plugins['policy-guard'] as
+      { roots?: Array<{ path: string; mode: string }> } | undefined
+    const matched = (policy?.roots ?? []).filter((r) => path.resolve(r.path) === path.resolve(roDir))
+    expect(matched).toHaveLength(1)
+    expect(matched[0]?.mode).toBe('rw')
+  })
+})

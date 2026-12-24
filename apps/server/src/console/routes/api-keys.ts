@@ -14,7 +14,13 @@ export function registerApiKeyRoutes(router: ApiRouter): void {
   })
 
   router.add('POST', '/api/api-keys', async ({ req, runtime, send }) => {
-    const body = await readJsonBody<{ name?: unknown; scopes?: unknown; endpoints?: unknown }>(req)
+    const body = await readJsonBody<{
+      name?: unknown
+      scopes?: unknown
+      endpoints?: unknown
+      tools?: unknown
+      expiresAt?: unknown
+    }>(req)
     try {
       const created = runtime.createApiKey(body)
       send(201, { ok: true, ...created })
@@ -25,7 +31,14 @@ export function registerApiKeyRoutes(router: ApiRouter): void {
 
   router.add('PUT', /^\/api\/api-keys\/([^/]+)$/, async ({ req, runtime, send }, match) => {
     const id = decodePathParam(match?.[1], 'API Key ID')
-    const body = await readJsonBody<{ name?: unknown; scopes?: unknown; endpoints?: unknown; enabled?: unknown }>(req)
+    const body = await readJsonBody<{
+      name?: unknown
+      scopes?: unknown
+      endpoints?: unknown
+      tools?: unknown
+      expiresAt?: unknown
+      enabled?: unknown
+    }>(req)
     try {
       const key = runtime.updateApiKey(id, body)
       send(200, { ok: true, key })

@@ -1,35 +1,61 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { AlertTriangle, Check, Clock, Copy, Play, RefreshCw, Search, Square, Terminal, Wrench } from 'lucide-vue-next'
+import {
+  AlertTriangle,
+  Check,
+  Clock,
+  Copy,
+  FileUp,
+  FolderOpen,
+  Image as ImageIcon,
+  Languages,
+  Loader2,
+  Play,
+  RefreshCw,
+  Search,
+  Square,
+  Terminal,
+  Wrench,
+  X
+} from 'lucide-vue-next'
+import ResultsPopover from '@/components/tools/ResultsPopover.vue'
 import { Button } from '@/components/ui/button'
 import { Select, type SelectOption } from '@/components/ui/select'
 import Switch from '@/components/ui/switch/Switch.vue'
 import { useCenter } from '@/composables/useCenter'
 import { useI18n } from '@/composables/useI18n'
 import { localizedServerName } from '@/lib/i18n-entities'
-import type { CatalogTool } from '@/types'
+import { extractCallPayload, type ToolResultRecord } from '@/lib/tool-results'
+import { createToolSearchIndex } from '@/lib/tool-search'
+import { getDesktopBridge, type CatalogTool } from '@/types'
+
+interface Base64FieldMeta {
+  fileName: string
+  mimeType: string
+  byteSize: number
+  previewUrl?: string
+  rawBase64: string
+  dataUri: string
+  asDataUri: boolean
+  manualMode: boolean
+}
 
 interface Field {
   name: string
   kind: 'string' | 'number' | 'boolean' | 'enum' | 'json'
+  inputHint: 'none' | 'file' | 'directory' | 'base64'
+  accept?: string
   required: boolean
   description: string
   options: string[]
   text: string | number
   flag: boolean
-}
-
-interface HistoryItem {
-  at: string
-  target: string
-  tool: string
-  args: string
-  ok: boolean
-  durationMs: number
+  base64Meta?: Base64FieldMeta
 }
 
 const center = useCenter()
-const { t } = useI18n()
+const { locale, t } = useI18n()
+const TRANSLATE_STORAGE_KEY = 'mcp-center:tools-translate'
 const servers = computed(() => center.servers.value)
 const endpoints = computed(() => center.endpoints.value)
 const approvalTimeoutSec = computed(() => Math.round((center.config.value?.approvalTimeoutMs ?? 120_000) / 1000))
@@ -47,13 +73,137 @@ const running = ref(false)
 const result = ref<Awaited<ReturnType<typeof center.callTool>> | null>(null)
 const failure = ref('')
 const elapsed = ref(0)
-const history = ref<HistoryItem[]>([])
+const history = ref<ToolResultRecord[]>([])
 const endpointTools = ref<CatalogTool[]>([])
 const loadingTools = ref(false)
+const translateEnabled = ref(readTranslatePref())
+const translating = ref(false)
+const translatedTexts = ref<Record<string, string>>({})
 let timer: ReturnType<typeof setInterval> | undefined
 let activeController: AbortController | null = null
+let translateController: AbortController | null = null
 let runSeq = 0
 let toolsRequestSeq = 0
+let translateSeq = 0
+let nextRecordId = 0
+
+function readTranslatePref(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem(TRANSLATE_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function writeTranslatePref(enabled: boolean): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(TRANSLATE_STORAGE_KEY, enabled ? '1' : '0')
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function translationKey(raw: string): string {
+  return `${locale.value}\0${raw.trim()}`
+}
+
+function translatedTextOf(raw: string | undefined): string | null {
+  if (!translateEnabled.value) return null
+  const trimmed = raw?.trim()
+  if (!trimmed) return null
+  const translated = translatedTexts.value[translationKey(trimmed)]
+  if (!translated || translated.trim() === trimmed) return null
+  return translated
+}
+
+function collectTranslatableTexts(list: readonly CatalogTool[]): string[] {
+  const seen = new Set<string>()
+  const missing: string[] = []
+  const push = (raw: unknown) => {
+    if (typeof raw !== 'string') return
+    const trimmed = raw.trim()
+    if (!trimmed || seen.has(trimmed)) return
+    seen.add(trimmed)
+    if (translatedTexts.value[translationKey(trimmed)] !== undefined) return
+    missing.push(trimmed)
+  }
+
+  for (const tool of list) {
+    push(tool.description)
+    const props = (tool.inputSchema as { properties?: Record<string, { description?: unknown }> } | undefined)
+      ?.properties
+    if (props && typeof props === 'object') {
+      for (const prop of Object.values(props)) {
+        push(prop?.description)
+      }
+    }
+  }
+  return missing
+}
+
+async function translateCurrentTools(): Promise<void> {
+  if (translateController) {
+    translateController.abort()
+    translateController = null
+  }
+  const seq = ++translateSeq
+  if (!translateEnabled.value) {
+    translating.value = false
+    return
+  }
+
+  const missing = collectTranslatableTexts(tools.value)
+  if (!missing.length) {
+    translating.value = false
+    return
+  }
+
+  const controller = new AbortController()
+  translateController = controller
+  translating.value = true
+  const targetLang = locale.value
+  let warned = false
+
+  try {
+    const batchSize = 80
+    for (let offset = 0; offset < missing.length; offset += batchSize) {
+      if (seq !== translateSeq || controller.signal.aborted) return
+      const batch = missing.slice(offset, offset + batchSize)
+      const res = await center.translateTools({ targetLang, texts: batch }, { signal: controller.signal })
+      if (seq !== translateSeq || controller.signal.aborted) return
+      if (res.ok && Array.isArray(res.translations)) {
+        const next = { ...translatedTexts.value }
+        for (let i = 0; i < batch.length; i += 1) {
+          const translated = res.translations[i]
+          if (typeof translated === 'string' && translated.trim()) {
+            next[`${targetLang}\0${batch[i]!}`] = translated.trim()
+          }
+        }
+        translatedTexts.value = next
+      } else if (!warned) {
+        warned = true
+        center.showToast(t('tools.translate.failed'))
+        break
+      }
+    }
+  } catch {
+    if (seq === translateSeq && !controller.signal.aborted && !warned) {
+      center.showToast(t('tools.translate.failed'))
+    }
+  } finally {
+    if (seq === translateSeq) {
+      translateController = null
+      translating.value = false
+    }
+  }
+}
+
+function toggleTranslate(): void {
+  translateEnabled.value = !translateEnabled.value
+  writeTranslatePref(translateEnabled.value)
+}
 
 const activeServers = computed(() => servers.value.filter((item) => item.enabled))
 const activeEndpoints = computed(() => endpoints.value.filter((item) => item.enabled))
@@ -101,13 +251,14 @@ const serverTools = computed<CatalogTool[]>(() => {
 
 const tools = computed(() => (mode.value === 'server' ? serverTools.value : endpointTools.value))
 
-const filtered = computed(() => {
-  const keyword = query.value.trim().toLowerCase()
-  if (!keyword) return tools.value
-  return tools.value.filter(
-    (tool) => tool.qualified.toLowerCase().includes(keyword) || (tool.description ?? '').toLowerCase().includes(keyword)
-  )
+const searchIndex = computed(() => {
+  void translateEnabled.value
+  void locale.value
+  void translatedTexts.value
+  return createToolSearchIndex(tools.value, translatedTextOf)
 })
+
+const filtered = computed(() => searchIndex.value.search(query.value))
 
 const current = computed(() => tools.value.find((tool) => tool.qualified === toolName.value))
 
@@ -175,6 +326,14 @@ watch(tools, (list) => {
   }
 })
 
+watch(
+  [() => translateEnabled.value, () => locale.value, tools],
+  () => {
+    void translateCurrentTools()
+  },
+  { immediate: true }
+)
+
 function stopRunning(showAbandoned = true): void {
   runSeq += 1
   if (activeController) {
@@ -203,6 +362,48 @@ function selectTool(tool: CatalogTool | undefined, options?: { preserveError?: b
   argsText.value = '{}'
 }
 
+const desktopBridge = computed(() => getDesktopBridge())
+const canPickFile = computed(() => typeof desktopBridge.value?.pickFile === 'function')
+const canPickDir = computed(() => typeof desktopBridge.value?.pickDirectory === 'function')
+const dragOverField = ref<string | null>(null)
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+
+function detectInputHint(
+  name: string,
+  prop: Record<string, any>,
+  kind: Field['kind']
+): { inputHint: Field['inputHint']; accept?: string } {
+  if (kind !== 'string') return { inputHint: 'none' }
+  const desc = String(prop.description ?? '')
+  if (/base64|datauri|data_uri/i.test(name) || prop.contentEncoding === 'base64') {
+    const isPdf = /pdf/i.test(name) || /pdf/i.test(desc)
+    const isImage = /image|img|photo|picture|图片|截图|二维码|条码/i.test(`${name} ${desc}`)
+    return {
+      inputHint: 'base64',
+      accept: isPdf && !isImage ? '.pdf,application/pdf' : isImage ? 'image/*' : 'image/*,.pdf'
+    }
+  }
+  if (
+    /^(dir|outputdir|folder|directory|cwd|rootdir|workdir|workspace)$/i.test(name) ||
+    (/(目录|folder|directory)/i.test(desc) && !/(文件或目录|file or dir)/i.test(desc))
+  ) {
+    return { inputHint: 'directory' }
+  }
+  if (
+    /^(file|filepath|path|dest|source|src|target|image|imagepath|pdf|document|doc)$/i.test(name) ||
+    /(文件路径|图片路径|源图片|源文档|PDF 文件|file path)/i.test(desc)
+  ) {
+    return { inputHint: 'file' }
+  }
+  return { inputHint: 'none' }
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
+
 function fieldsFrom(input: Record<string, unknown> | undefined): Field[] {
   const shape = (input ?? {}) as { properties?: Record<string, any>; required?: string[] }
   const required = new Set(shape.required ?? [])
@@ -220,9 +421,12 @@ function fieldsFrom(input: Record<string, unknown> | undefined): Field[] {
             : 'string'
     const isRequired = required.has(name)
     const defaultBool = typeof prop.default === 'boolean' ? prop.default : undefined
+    const { inputHint, accept } = detectInputHint(name, prop, kind)
     return {
       name,
       kind,
+      inputHint,
+      accept,
       required: isRequired,
       description: String(prop.description ?? ''),
       options,
@@ -230,6 +434,94 @@ function fieldsFrom(input: Record<string, unknown> | undefined): Field[] {
       flag: kind === 'boolean' ? (defaultBool ?? false) : false
     }
   })
+}
+
+async function pickPathForField(field: Field): Promise<void> {
+  const bridge = desktopBridge.value
+  if (!bridge) return
+  const currentVal = String(field.text ?? '').trim() || undefined
+  try {
+    const picked =
+      field.inputHint === 'directory'
+        ? await bridge.pickDirectory?.(currentVal)
+        : await bridge.pickFile?.({ defaultPath: currentVal })
+    if (picked) field.text = picked
+  } catch {
+    // ignore cancelled/failed dialog
+  }
+}
+
+function applyFileToBase64Field(field: Field, file: File): void {
+  if (file.size > MAX_UPLOAD_BYTES) {
+    formError.value = t('tools.base64.tooLarge')
+    return
+  }
+  formError.value = ''
+  const reader = new FileReader()
+  reader.onload = () => {
+    const dataUri = typeof reader.result === 'string' ? reader.result : ''
+    const commaIdx = dataUri.indexOf(',')
+    if (!dataUri || commaIdx < 0) return
+    const rawBase64 = dataUri.slice(commaIdx + 1)
+    const mimeType = file.type || /^data:([^;,]+)/i.exec(dataUri)?.[1] || 'application/octet-stream'
+    const asDataUri = field.base64Meta?.asDataUri ?? true
+    field.base64Meta = {
+      fileName: file.name || `clipboard.${mimeType.split('/')[1] || 'png'}`,
+      mimeType,
+      byteSize: file.size,
+      previewUrl: mimeType.startsWith('image/') ? dataUri : undefined,
+      rawBase64,
+      dataUri,
+      asDataUri,
+      manualMode: false
+    }
+    field.text = asDataUri ? dataUri : rawBase64
+
+    const mimeField = fields.value.find((f) => /^mime_?type$/i.test(f.name))
+    if (mimeField && !String(mimeField.text ?? '').trim()) {
+      mimeField.text = mimeType
+    }
+  }
+  reader.readAsDataURL(file)
+}
+
+function onBase64FileChange(field: Field, event: Event): void {
+  const inputEl = event.target as HTMLInputElement | null
+  const file = inputEl?.files?.[0]
+  if (file) applyFileToBase64Field(field, file)
+  if (inputEl) inputEl.value = ''
+}
+
+function onBase64Drop(field: Field, event: DragEvent): void {
+  dragOverField.value = null
+  const file = event.dataTransfer?.files?.[0]
+  if (file) applyFileToBase64Field(field, file)
+}
+
+function onBase64Paste(field: Field, event: ClipboardEvent): void {
+  const items = event.clipboardData?.items
+  if (!items) return
+  for (const item of Array.from(items)) {
+    if (item.kind === 'file') {
+      const file = item.getAsFile()
+      if (file) {
+        event.preventDefault()
+        applyFileToBase64Field(field, file)
+        return
+      }
+    }
+  }
+}
+
+function toggleBase64DataUri(field: Field): void {
+  if (!field.base64Meta) return
+  field.base64Meta.asDataUri = !field.base64Meta.asDataUri
+  field.text = field.base64Meta.asDataUri ? field.base64Meta.dataUri : field.base64Meta.rawBase64
+}
+
+function clearBase64Field(field: Field): void {
+  field.base64Meta = undefined
+  field.text = ''
 }
 
 function collectArgs(): { args: Record<string, unknown> | null; error: string } {
@@ -313,15 +605,20 @@ async function run(): Promise<void> {
     const response = await center.callTool({ ...target, arguments: args }, { signal: controller.signal })
     if (seq !== runSeq) return
     result.value = response
+    const payload = extractCallPayload(response.result)
     history.value.unshift({
+      id: ++nextRecordId,
       at: new Date().toLocaleTimeString(),
       target: target.endpoint ? `/mcp/${target.endpoint}` : (target.server ?? ''),
       tool: target.tool,
       args: JSON.stringify(args),
       ok: response.ok,
-      durationMs: response.durationMs
+      durationMs: response.durationMs,
+      text: payload.text,
+      data: payload.data,
+      rawResult: response.result
     })
-    history.value = history.value.slice(0, 8)
+    history.value = history.value.slice(0, 12)
   } catch (cause) {
     if (seq !== runSeq || controller.signal.aborted) return
     failure.value = cause instanceof Error ? cause.message : String(cause)
@@ -338,8 +635,26 @@ async function run(): Promise<void> {
   }
 }
 
+function redactLongBase64(value: unknown): unknown {
+  if (typeof value === 'string') {
+    if (value.length > 512 && (/^data:[^;]+;base64,/i.test(value) || /^[A-Za-z0-9+/=_-]{512,}$/.test(value))) {
+      return `<base64: ${formatBytes(Math.floor((value.length * 3) / 4))}>`
+    }
+    return value
+  }
+  if (Array.isArray(value)) return value.map(redactLongBase64)
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = redactLongBase64(v)
+    }
+    return out
+  }
+  return value
+}
+
 function previewArgs(): Record<string, unknown> {
-  return collectArgs().args ?? {}
+  return (redactLongBase64(collectArgs().args ?? {}) as Record<string, unknown>) ?? {}
 }
 
 function shellSingleQuote(value: string): string {
@@ -362,19 +677,43 @@ const curl = computed(() => {
 
 const contents = computed(() => result.value?.result.content ?? [])
 
+function extractInlineImageUri(text: string | undefined): string | null {
+  if (!text) return null
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>
+    if (typeof parsed?.dataUri === 'string' && parsed.dataUri.startsWith('data:image/')) {
+      return parsed.dataUri
+    }
+    if (
+      typeof parsed?.base64 === 'string' &&
+      typeof parsed?.mimeType === 'string' &&
+      parsed.mimeType.startsWith('image/')
+    ) {
+      return `data:${parsed.mimeType};base64,${parsed.base64}`
+    }
+  } catch {
+    // not json
+  }
+  return null
+}
+
 function pretty(text: string): string {
   try {
-    return JSON.stringify(JSON.parse(text), null, 2)
+    return JSON.stringify(redactLongBase64(JSON.parse(text)), null, 2)
   } catch {
     return text
   }
 }
 
-function reuse(item: HistoryItem): void {
+function reuse(item: ToolResultRecord): void {
   const found = tools.value.find((tool) => tool.qualified === item.tool || tool.tool === item.tool)
   if (found) selectTool(found)
   editor.value = 'json'
   argsText.value = item.args
+}
+
+function clearHistory(): void {
+  history.value = []
 }
 
 function switchMode(next: 'server' | 'endpoint'): void {
@@ -387,6 +726,10 @@ onMounted(() => void center.refreshServers())
 
 onUnmounted(() => {
   stopRunning(false)
+  if (translateController) {
+    translateController.abort()
+    translateController = null
+  }
 })
 </script>
 
@@ -444,6 +787,18 @@ onUnmounted(() => {
           <span v-if="mode === 'endpoint' && !activeEndpoints.length" class="text-[11px] text-rose-600">
             {{ t('tools.noActiveEndpoints') }}
           </span>
+          <Button
+            :variant="translateEnabled ? 'default' : 'outline'"
+            size="sm"
+            :title="t('tools.translate.tooltip')"
+            :aria-pressed="translateEnabled"
+            @click="toggleTranslate"
+          >
+            <Loader2 v-if="translating" class="h-3.5 w-3.5 animate-spin" />
+            <Languages v-else class="h-3.5 w-3.5" />
+            {{ translating ? t('tools.translate.translating') : t('tools.translate.toggle') }}
+          </Button>
+          <ResultsPopover :records="history" @reuse="reuse" @clear="clearHistory" />
           <Button variant="outline" size="sm" :disabled="loadingTools" @click="refreshAll">
             <RefreshCw class="h-3.5 w-3.5" :class="loadingTools ? 'animate-spin' : ''" />
             {{ t('common.refresh') }}
@@ -476,9 +831,12 @@ onUnmounted(() => {
               @click="selectTool(tool)"
             >
               <span class="mono text-[11px] font-medium">{{ mode === 'endpoint' ? tool.qualified : tool.tool }}</span>
-              <span v-if="tool.description" class="line-clamp-2 text-[10px] leading-relaxed">{{
-                tool.description
-              }}</span>
+              <span
+                v-if="tool.description"
+                class="line-clamp-2 text-[10px] leading-relaxed"
+                :title="tool.description"
+                >{{ translatedTextOf(tool.description) ?? tool.description }}</span
+              >
             </button>
             <p v-if="!filtered.length" class="px-2.5 py-3 text-[11px] text-muted-foreground">
               {{ loadingTools ? t('tools.loadingList') : t('tools.emptyList') }}
@@ -491,9 +849,17 @@ onUnmounted(() => {
             <div class="flex flex-wrap items-start justify-between gap-2">
               <div class="min-w-0">
                 <p class="mono text-xs font-medium">{{ current.qualified }}</p>
-                <p v-if="current.description" class="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-                  {{ current.description }}
-                </p>
+                <template v-if="current.description">
+                  <p class="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                    {{ translatedTextOf(current.description) ?? current.description }}
+                  </p>
+                  <p
+                    v-if="translatedTextOf(current.description)"
+                    class="mt-0.5 text-[10px] leading-relaxed text-muted-foreground/70"
+                  >
+                    {{ current.description }}
+                  </p>
+                </template>
               </div>
               <div class="flex gap-1 rounded-lg border p-1">
                 <button
@@ -535,9 +901,14 @@ onUnmounted(() => {
                     field.kind === 'json' ? 'array/object' : field.kind
                   }}</span>
                 </span>
-                <span v-if="field.description" class="mt-0.5 block text-[10px] text-muted-foreground">
-                  {{ field.description }}
-                </span>
+                <template v-if="field.description">
+                  <span class="mt-0.5 block text-[10px] text-muted-foreground">
+                    {{ translatedTextOf(field.description) ?? field.description }}
+                  </span>
+                  <span v-if="translatedTextOf(field.description)" class="block text-[10px] text-muted-foreground/65">
+                    {{ field.description }}
+                  </span>
+                </template>
                 <Switch v-if="field.kind === 'boolean' && field.required" v-model="field.flag" class="mt-1.5" />
                 <Select
                   v-else-if="field.kind === 'boolean'"
@@ -553,6 +924,127 @@ onUnmounted(() => {
                   class="mt-1.5"
                   @update:model-value="field.text = $event ?? ''"
                 />
+                <div
+                  v-else-if="field.kind === 'string' && field.inputHint === 'base64'"
+                  class="mt-1.5 space-y-1.5"
+                  @dragover.prevent="dragOverField = field.name"
+                  @dragleave="dragOverField = null"
+                  @drop.prevent="onBase64Drop(field, $event)"
+                  @paste="onBase64Paste(field, $event)"
+                >
+                  <div
+                    v-if="field.base64Meta && !field.base64Meta.manualMode"
+                    class="flex items-center gap-2.5 rounded-lg border bg-secondary/40 p-2"
+                  >
+                    <img
+                      v-if="field.base64Meta.previewUrl"
+                      :src="field.base64Meta.previewUrl"
+                      :alt="field.base64Meta.fileName"
+                      class="h-12 w-12 shrink-0 rounded border bg-background object-contain"
+                    />
+                    <div
+                      v-else
+                      class="flex h-12 w-12 shrink-0 items-center justify-center rounded border bg-background text-muted-foreground"
+                    >
+                      <ImageIcon class="h-5 w-5" />
+                    </div>
+                    <div class="min-w-0 flex-1 text-[11px]">
+                      <p class="truncate font-medium text-foreground">{{ field.base64Meta.fileName }}</p>
+                      <p class="text-[10px] text-muted-foreground">
+                        {{ field.base64Meta.mimeType }} · {{ formatBytes(field.base64Meta.byteSize) }}
+                      </p>
+                    </div>
+                    <div class="flex shrink-0 items-center gap-1">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        class="h-6 px-2 text-[10px]"
+                        @click.prevent="toggleBase64DataUri(field)"
+                      >
+                        {{ field.base64Meta.asDataUri ? t('tools.base64.dataUri') : t('tools.base64.raw') }}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        class="h-6 px-1.5 text-[10px]"
+                        @click.prevent="field.base64Meta.manualMode = true"
+                      >
+                        {{ t('tools.base64.manual') }}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        class="h-6 w-6 p-0"
+                        @click.prevent="clearBase64Field(field)"
+                      >
+                        <X class="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                  <div
+                    v-else
+                    tabindex="0"
+                    class="rounded-lg border border-dashed p-2.5 transition-colors focus:border-primary focus:outline-none"
+                    :class="dragOverField === field.name ? 'border-primary bg-primary/5' : 'bg-secondary/20'"
+                  >
+                    <div class="flex flex-wrap items-center gap-2">
+                      <label
+                        class="inline-flex cursor-pointer items-center gap-1.5 rounded-md border bg-background px-2.5 py-1 text-[11px] font-medium hover:bg-secondary"
+                      >
+                        <FileUp class="h-3.5 w-3.5" />
+                        {{ t('tools.base64.upload') }}
+                        <input
+                          type="file"
+                          class="hidden"
+                          :accept="field.accept"
+                          @change="onBase64FileChange(field, $event)"
+                        />
+                      </label>
+                      <span class="text-[10px] text-muted-foreground">{{ t('tools.base64.dropHint') }}</span>
+                      <Button
+                        v-if="field.base64Meta"
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        class="ml-auto h-6 px-1.5 text-[10px]"
+                        @click.prevent="field.base64Meta.manualMode = false"
+                      >
+                        {{ t('tools.base64.cardMode') }}
+                      </Button>
+                    </div>
+                    <input
+                      v-model="field.text"
+                      class="field mono mt-2 text-xs"
+                      :placeholder="field.required ? t('common.required') : t('tools.placeholderOptional')"
+                    />
+                  </div>
+                </div>
+                <div
+                  v-else-if="
+                    field.kind === 'string' &&
+                    ((field.inputHint === 'file' && canPickFile) || (field.inputHint === 'directory' && canPickDir))
+                  "
+                  class="mt-1.5 flex items-center gap-1.5"
+                >
+                  <input
+                    v-model="field.text"
+                    class="field mono flex-1 text-xs"
+                    :placeholder="field.required ? t('common.required') : t('tools.placeholderOptional')"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    class="shrink-0"
+                    @click.prevent="pickPathForField(field)"
+                  >
+                    <FolderOpen class="h-3.5 w-3.5" />
+                    {{ field.inputHint === 'directory' ? t('tools.pickDir') : t('tools.pickFile') }}
+                  </Button>
+                </div>
                 <input
                   v-else-if="field.kind === 'string'"
                   v-model="field.text"
@@ -631,11 +1123,24 @@ onUnmounted(() => {
                 </Button>
               </div>
               <div class="space-y-2 p-3">
-                <div v-for="(item, index) in contents" :key="index">
-                  <pre
-                    v-if="item.type === 'text'"
-                    class="mono max-h-72 overflow-auto whitespace-pre-wrap break-all rounded bg-secondary/50 p-2.5 text-[11px] leading-relaxed"
-                    >{{ pretty(item.text ?? '') }}</pre>
+                <div v-for="(item, index) in contents" :key="index" class="space-y-2">
+                  <template v-if="item.type === 'text'">
+                    <img
+                      v-if="extractInlineImageUri(item.text)"
+                      :src="extractInlineImageUri(item.text) ?? ''"
+                      alt="result preview"
+                      class="max-h-64 rounded border bg-secondary/30 object-contain"
+                    />
+                    <pre
+                      class="mono max-h-72 overflow-auto whitespace-pre-wrap break-all rounded bg-secondary/50 p-2.5 text-[11px] leading-relaxed"
+                      >{{ pretty(item.text ?? '') }}</pre>
+                  </template>
+                  <img
+                    v-else-if="item.type === 'image' && item.data"
+                    :src="`data:${item.mimeType || 'image/png'};base64,${item.data}`"
+                    alt="tool image result"
+                    class="max-h-72 rounded border bg-secondary/30 object-contain"
+                  />
                   <p v-else class="rounded bg-secondary/50 p-2.5 text-[11px] text-muted-foreground">
                     {{
                       t('tools.result.nonText', {
@@ -680,28 +1185,6 @@ onUnmounted(() => {
 
           <p v-else class="py-10 text-center text-xs text-muted-foreground">{{ t('tools.selectPrompt') }}</p>
         </div>
-      </div>
-    </div>
-
-    <div v-if="history.length" class="rounded-xl border bg-card p-3">
-      <p class="text-xs font-medium">{{ t('tools.historyTitle') }}</p>
-      <div class="mt-2 divide-y">
-        <button
-          v-for="(item, index) in history"
-          :key="index"
-          type="button"
-          class="flex w-full flex-wrap items-center gap-2 py-1.5 text-left text-[11px] hover:text-foreground"
-          @click="reuse(item)"
-        >
-          <span class="mono text-muted-foreground">{{ item.at }}</span>
-          <span class="mono">{{ item.tool }}</span>
-          <span class="text-muted-foreground">{{ item.target }}</span>
-          <span :class="item.ok ? 'text-emerald-600' : 'text-amber-600'">{{
-            item.ok ? t('tools.historyOk') : t('tools.historyErr')
-          }}</span>
-          <span class="text-muted-foreground">{{ item.durationMs }} ms</span>
-          <span class="ml-auto text-[10px] text-muted-foreground">{{ t('tools.historyReuse') }}</span>
-        </button>
       </div>
     </div>
 

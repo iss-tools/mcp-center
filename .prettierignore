@@ -10,3 +10,6 @@ pnpm-lock.yaml
 CHANGELOG.md
 videos/
 marketing/
+apps/tauri/src-tauri/target/
+apps/tauri/src-tauri/resources/
+apps/tauri/src-tauri/gen/

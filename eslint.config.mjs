@@ -16,9 +16,13 @@ export default tseslint.config(
       'apps/server/public/**',
       'apps/electron/resources/**',
       'apps/electron/release/**',
+      'apps/tauri/src-tauri/target/**',
+      'apps/tauri/src-tauri/resources/**',
+      'apps/tauri/src-tauri/gen/**',
       '**/.tmp/**',
       '**/.pnpm-store/**',
       '**/.workbuddy/**',
+      '**/.repos/**',
       '**/*.d.ts',
       'CHANGELOG.md'
     ]

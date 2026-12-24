@@ -3,6 +3,7 @@ import {
   type Decision,
   type DecisionResult,
   type Operation,
+  type PrincipalSummary,
   type ServerTransport
 } from '@iss-ai/mcp-center-shared'
 
@@ -57,6 +58,16 @@ export interface CallContext {
   targetPath?: string
   /** 判定阶段；缺省按 `pre` 处理。 */
   phase?: 'pre' | 'settle'
+  /** 调用来源：本机（stdio / 本地 HTTP）或远端（中继 / 公网）。 */
+  clientSource?: 'local' | 'remote'
+  /** 会话标识，用于按会话记住临时信任目录。 */
+  sessionId?: string
+  /** 客户端通过 MCP roots/list（或请求头/参数）声明的工作区目录。 */
+  clientRoots?: string[]
+  /** 当前会话通过审批弹窗临时信任的目录。 */
+  sessionTrustedRoots?: string[]
+  /** 认证通过后的调用主体摘要，用于策略判定与审计。 */
+  principal?: PrincipalSummary
 }
 
 /** 试算时的单步结论，用来解释「为什么是这个结果」。 */

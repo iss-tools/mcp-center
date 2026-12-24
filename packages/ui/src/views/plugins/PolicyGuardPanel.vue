@@ -52,6 +52,9 @@ function clonePolicy(source: PolicyConfig): PolicyConfig {
       }
     })),
     roots: source.roots.map((root) => ({ ...root })),
+    rootsMode: source.rootsMode ?? 'dynamic',
+    trustClientRoots: source.trustClientRoots !== false,
+    protectSensitivePaths: source.protectSensitivePaths !== false,
     outsideRoots: source.outsideRoots,
     enforceReadOnlyRoots: source.enforceReadOnlyRoots
   }
@@ -590,9 +593,15 @@ defineExpose({ save })
 
     <PolicyRootsCard
       :roots="policy.roots"
+      :roots-mode="policy.rootsMode"
+      :trust-client-roots="policy.trustClientRoots"
+      :protect-sensitive-paths="policy.protectSensitivePaths"
       :outside-roots="policy.outsideRoots"
       :enforce-read-only-roots="policy.enforceReadOnlyRoots"
       @navigate="(tab) => emit('navigate', tab)"
+      @update:roots-mode="(value) => (policy!.rootsMode = value)"
+      @update:trust-client-roots="(value) => (policy!.trustClientRoots = value)"
+      @update:protect-sensitive-paths="(value) => (policy!.protectSensitivePaths = value)"
       @update:outside-roots="(value) => (policy!.outsideRoots = value)"
       @update:enforce-read-only-roots="(value) => (policy!.enforceReadOnlyRoots = value)"
     />
