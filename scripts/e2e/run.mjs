@@ -11,7 +11,29 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 
 const WRITE_HEADERS = { 'content-type': 'application/json', 'x-mcp-center': '1' }
 
-const transport = new StreamableHTTPClientTransport(new URL(MCP))
+// 中继出口恒视作远端访问，未携带凭证时应返回 401。
+const unauthRelay = await fetch(MCP, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+  body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+})
+assert.equal(unauthRelay.status, 401, '未携带凭证通过中继访问应返回 401')
+console.log('✓ 中继出口未携带凭证时返回 401')
+
+const createdKey = await fetch(`${API}/api/api-keys`, {
+  method: 'POST',
+  headers: WRITE_HEADERS,
+  body: JSON.stringify({ name: 'e2e' })
+})
+assert.equal(createdKey.status, 201, await createdKey.text())
+const { key: e2eKey, token: e2eToken } = await createdKey.json()
+assert.ok(e2eKey?.id && e2eToken, '创建 E2E API Key 应返回 id 与 token')
+const RELAY_AUTH_HEADERS = { authorization: `Bearer ${e2eToken}` }
+console.log('✓ 已创建 E2E 专用 API Key')
+
+const transport = new StreamableHTTPClientTransport(new URL(MCP), {
+  requestInit: { headers: RELAY_AUTH_HEADERS }
+})
 const client = new Client({ name: 'mcp-center-e2e', version: '1.0.0' })
 await client.connect(transport)
 
@@ -283,7 +305,11 @@ console.log('✓ /mcp/echo 只暴露这一条 MCP，工具名为裸名')
 
 // 同一个频道承载多个出口：公网地址靠 &endpoint= 区分，不必为每条 MCP 开一条隧道
 const viaRelay = new Client({ name: 'mcp-center-e2e-relay-endpoint', version: '1.0.0' })
-await viaRelay.connect(new StreamableHTTPClientTransport(new URL(`${MCP}&endpoint=echo`)))
+await viaRelay.connect(
+  new StreamableHTTPClientTransport(new URL(`${MCP}&endpoint=echo`), {
+    requestInit: { headers: RELAY_AUTH_HEADERS }
+  })
+)
 const relayTools = (await viaRelay.listTools()).tools.map((tool) => tool.name)
 assert.ok(relayTools.includes('echo'), `中继的 echo 出口应拿到裸工具名，实际：${relayTools.join(',')}`)
 assert.ok(!relayTools.some((name) => name.includes('__')), '单 MCP 出口经中继也不该带前缀')
@@ -295,7 +321,11 @@ console.log('✓ 中继按 endpoint 路由：同一频道可挂多个出口')
 // 不存在的出口要明确报错，而不是等到超时
 const missing = await fetch(`${MCP}&endpoint=nope`, {
   method: 'POST',
-  headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+  headers: {
+    'content-type': 'application/json',
+    accept: 'application/json, text/event-stream',
+    ...RELAY_AUTH_HEADERS
+  },
   body: JSON.stringify({ jsonrpc: '2.0', id: 99, method: 'tools/list' })
 })
 const missingBody = await missing.text()
@@ -521,6 +551,9 @@ console.log('✓ 调试接口对不存在的 MCP 返回 404')
 
 const cleaned = await fetch(`${API}/api/servers/echo2`, { method: 'DELETE', headers: WRITE_HEADERS })
 assert.equal(cleaned.status, 200, await cleaned.text())
+
+const keyCleaned = await fetch(`${API}/api/api-keys/${e2eKey.id}`, { method: 'DELETE', headers: WRITE_HEADERS })
+assert.equal(keyCleaned.status, 200, await keyCleaned.text())
 
 await client.close()
 console.log('\nE2E 全部通过')
