@@ -10,6 +10,7 @@ out/
 apps/server/public/
 apps/electron/resources/
 apps/electron/release/
+apps/tauri/release/
 apps/tauri/src-tauri/target/
 apps/tauri/src-tauri/resources/
 apps/tauri/src-tauri/gen/

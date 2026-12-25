@@ -98,8 +98,87 @@ jobs:
             apps/electron/release/latest*.yml
           if-no-files-found: error
 
+  build-tauri:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: macos
+            script: dist:mac
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+          - os: windows-latest
+            name: windows
+            script: dist:win
+            rust_targets: x86_64-pc-windows-msvc
+          - os: ubuntu-latest
+            name: linux
+            script: dist:linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.3
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: 安装 Linux Tauri 系统依赖
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libxdo-dev \
+            libssl-dev \
+            libgtk-3-dev \
+            libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev \
+            file \
+            rpm
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - name: 缓存 Rust 构建产物
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/tauri/src-tauri -> target
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 同步桌面端版本号
+        run: pnpm run sync:version
+
+      - name: 构建并打包 Tauri 桌面端（${{ matrix.name }}）
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: pnpm -r build && pnpm --filter @iss-ai/mcp-center-tauri run ${{ matrix.script }}
+
+      - name: 汇总并扁平化 Tauri 安装包
+        run: node apps/tauri/scripts/collect-release.mjs
+
+      - name: 上传 Tauri 构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: tauri-${{ matrix.name }}
+          path: apps/tauri/release/*
+          if-no-files-found: error
+
   publish-release:
-    needs: build-desktop
+    needs: [build-desktop, build-tauri]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -69,4 +69,39 @@ if (fs.existsSync(sourceIconsDir)) {
   }
 }
 
+// 确保 Tauri frontendDist (apps/tauri/dist/index.html) 在全新检出环境（如 CI）中存在
+const tauriFrontendDist = path.join(tauriDir, 'dist')
+const tauriIndexHtml = path.join(tauriFrontendDist, 'index.html')
+if (!fs.existsSync(tauriIndexHtml)) {
+  fs.mkdirSync(tauriFrontendDist, { recursive: true })
+  fs.writeFileSync(
+    tauriIndexHtml,
+    `<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MCP Center</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        background: #f8fafc;
+        color: #475569;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 100vh;
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <p>Starting MCP Center…</p>
+  </body>
+</html>
+`
+  )
+}
+
 console.log('[tauri] 已生成打包资源：src-tauri/resources/{server,worker,web} 并同步图标')
