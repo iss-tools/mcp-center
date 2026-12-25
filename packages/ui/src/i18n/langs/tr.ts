@@ -400,6 +400,28 @@ export const tr: Record<MessageKey, string> = {
   'tools.result.err': 'Araç Hata Döndürdü',
   'tools.result.nonText': '{type} içeriği{mime} döndürüldü; konsol yalnızca metin gösterir',
   'tools.result.noContent': 'Sonuçta content dizisi yok.',
+  'tools.audio.download': 'Sesi indir',
+  'tools.subtitle.copy': 'Altyazıyı kopyala',
+  'tools.subtitle.download': 'İndir',
+  'tools.form.requiredGroup': 'Zorunlu parametreler',
+  'tools.form.optionalGroup': 'İsteğe bağlı / Gelişmiş',
+  'tools.form.addItem': 'Öğe ekle',
+  'tools.form.addPair': 'Anahtar-değer çifti ekle',
+  'tools.form.keyPlaceholder': 'Anahtar',
+  'tools.form.valuePlaceholder': 'Değer',
+  'tools.form.outputSchema': 'Çıktı şeması (outputSchema)',
+  'tools.form.fillExample': 'Örnek doldur',
+  'tools.form.reset': 'Sıfırla',
+  'tools.result.tabPreview': 'Önizleme',
+  'tools.result.tabJson': 'JSON',
+  'tools.result.tabRaw': 'Ham',
+  'tools.table.search': 'Satırları filtrele…',
+  'tools.table.rows': '{count} satır',
+  'tools.table.showMore': 'Daha fazla göster ({remaining} kaldı)',
+  'tools.pdf.preview': 'PDF önizle',
+  'tools.pdf.hide': 'Önizlemeyi gizle',
+  'tools.image.download': 'Görseli indir',
+  'tools.srt.import': 'Altyazı dosyası içe aktar',
   'tools.httpTitle': 'Eşdeğer HTTP İsteği',
   'tools.selectPrompt': 'Soldan bir araç seçin; MCP’nin bağlı ve etkin olduğundan emin olun.',
   'tools.historyTitle': 'Son Çağrılar',
@@ -451,6 +473,15 @@ export const tr: Record<MessageKey, string> = {
   'builtin.mcp.search.name': 'Web Arama Araçları',
 
   'builtin.mcp.search.desc': 'Çoklu motor web araması ve otomatik yedeklemeli sayfa içeriği çıkarma',
+  'builtin.mcp.translate.name': 'Çeviri Araçları',
+  'builtin.mcp.translate.desc':
+    'API anahtarsız metin ve toplu çeviri, dil algılama ve dil listesi (Google/Edge otomatik yedekleme ve yerel önbellek destekli)',
+  'builtin.mcp.tts.name': 'Konuşma Sentezleme Araçları',
+  'builtin.mcp.tts.desc':
+    'API anahtarsız Edge TTS: tam nöral ses filtresi, hız/ton kontrolü, tekli ve toplu ses sentezi ve çift yönlü SRT altyazı',
+  'builtin.mcp.barcode.name': 'Barkod ve QR Kod Araçları',
+  'builtin.mcp.barcode.desc':
+    'Çevrimdışı QR ve 13 adet 1D/2D barkod üretimi, görüntüden okuma, Wi-Fi/vCard/TOTP oluşturucu, toplu üretim ve kontrol basamağı doğrulama',
   'builtin.mcp.apple.name': 'Apple Uygulama Araçları',
   'builtin.mcp.apple.desc':
     'Yerel macOS uygulamaları (Numbers, Pages, Keynote, Notlar, Mail, Takvim, Anımsatıcılar, Kişiler)',
@@ -969,5 +1000,34 @@ export const tr: Record<MessageKey, string> = {
   'settings.api.expiresLabel': 'Expires {time}',
   'settings.oauth.title': 'OAuth 2.1 Authorized Clients',
   'settings.oauth.empty': 'No MCP clients have been authorized via OAuth 2.1 yet',
-  'settings.oauth.revoked': 'OAuth grant revoked'
+  'settings.oauth.revoked': 'OAuth grant revoked',
+  'system.temp.title': 'Temp Files & Artifacts',
+  'system.temp.desc':
+    'Manage the unified temp directory for uploads and generated artifacts, signed downloads, size limits, and scheduled cleanup.',
+  'system.temp.cleanupBtn': 'Clean Up Now',
+  'system.temp.cleanedToast': 'Removed {count} file(s), freed {size}',
+  'system.temp.statUploads': 'Uploads',
+  'system.temp.statArtifacts': 'Artifacts',
+  'system.temp.statTotal': 'Used / Limit',
+  'system.temp.enabledLabel': 'Enable temp file storage',
+  'system.temp.enabledHint':
+    'When disabled, stops generating signed artifact download links and rejects /api/v1/files uploads.',
+  'system.temp.dirLabel': 'Custom temp directory (blank uses ~/.mcp-center/temp)',
+  'system.temp.dirHint': 'Automatically organized into uploads/ and artifacts/ subdirectories.',
+  'system.temp.uploadTtlLabel': 'Upload TTL (minutes, default 60)',
+  'system.temp.artifactTtlLabel': 'Artifact TTL (hours, default 24)',
+  'system.temp.cleanupIntervalLabel': 'Cleanup interval (minutes, default 15)',
+  'system.temp.maxUploadLabel': 'Max upload size (MB, default 20)',
+  'system.temp.maxTotalLabel': 'Max total storage (MB, default 1024)',
+  'system.temp.lastCleanup': 'Last cleanup: {time}',
+  'system.openConnectionSettings': 'Bağlantı Ayarlarını Aç',
+  'settings.multiNodeTitle': 'Çoklu Düğüm ve Paylaşılan Röle Kurulumu',
+  'settings.multiNodeStep1':
+    'Bağımsız röleyi başlatın: docker compose --profile relay up -d (varsayılan port 8788; RELAY_DAEMON_SECRET ayarlayın).',
+  'settings.multiNodeStep2':
+    "Her mcp-center düğümünde yukarıdaki Röle URL'sini paylaşılan röleye ayarlayın ve aynı RELAY_DAEMON_SECRET değerini verin.",
+  'settings.multiNodeStep3': 'Çakışmayı önlemek için her makinenin kanal anahtarını (channel) benzersiz tutun.',
+  'settings.multiNodeStep4': 'Harici istemcileri ve dosya yükleme/indirmelerini /c/<channel>/... önekiyle yönlendirin:',
+  'settings.multiNodeHint':
+    "Örnek URL'ler etkin ingress veya rölenize göre oluşturulur. Herkese açık kullanımda API Key veya OAuth 2.1 etkinleştirin."
 }

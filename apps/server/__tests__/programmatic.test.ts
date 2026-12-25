@@ -16,8 +16,8 @@ describe('@iss-ai/mcp-center programmatic exports', () => {
     expect(Array.isArray(serverPkg.builtinMcps)).toBe(true)
     const expectedBuiltins =
       process.platform === 'darwin'
-        ? ['files', 'shell', 'git', 'search', 'apple', 'macos']
-        : ['files', 'shell', 'git', 'search']
+        ? ['files', 'shell', 'git', 'search', 'translate', 'tts', 'barcode', 'apple', 'macos']
+        : ['files', 'shell', 'git', 'search', 'translate', 'tts', 'barcode']
     expect(serverPkg.builtinMcps.map((m) => m.id)).toEqual(expectedBuiltins)
   })
 

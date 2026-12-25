@@ -5,33 +5,68 @@ const DEFAULT_CALL_TIMEOUT_MS = 150_000
 const MIN_CALL_TIMEOUT_MS = 5_000
 const MAX_CALL_TIMEOUT_MS = 10 * 60_000
 const MAX_PENDING_CALLS = 200
-const MAX_ALIASES_PER_ROOM = 100
 const MAX_BUFFERED_BYTES = 8 * 1024 * 1024
 const WS_OPEN = 1
 
+export interface RelayAuthHeaders {
+  authorization?: string
+  'x-api-key'?: string
+}
+
+export interface RelayHttpRequest {
+  method: string
+  path: string
+  headers?: Record<string, string>
+  body?: string
+  /** True when `body` is base64-encoded binary content (e.g. file uploads). */
+  isBase64?: boolean
+  publicOrigin: string
+  /** Optional channel path prefix (e.g. `/c/<channel>` or `''`). */
+  pathPrefix?: string
+}
+
+export interface RelayHttpResponse {
+  status: number
+  headers?: Record<string, string>
+  body?: string
+  /** True when `body` is base64-encoded binary content (e.g. file downloads). */
+  isBase64?: boolean
+}
+
 type PendingOutcome =
-  { kind: 'ok'; payload: unknown } | { kind: 'timeout' } | { kind: 'disconnected' } | { kind: 'send_failed' }
+  | { kind: 'ok'; payload: unknown; httpStatus?: number; httpHeaders?: Record<string, string> }
+  | { kind: 'http'; response: RelayHttpResponse }
+  | { kind: 'timeout' }
+  | { kind: 'disconnected' }
+  | { kind: 'send_failed' }
 
 interface PendingCall {
   resolve: (outcome: PendingOutcome) => void
   timer: ReturnType<typeof setTimeout>
 }
 
-const ALIAS_CHANNEL_PATTERN = /^[A-Za-z0-9_-]{8,64}$/
-const ALIAS_ENDPOINT_PATTERN = /^[a-z][a-z0-9-]{1,31}$/
-
 interface RelayEnvelope {
-  type: 'request' | 'response' | 'notification' | 'welcome' | 'aliases' | 'ping' | 'pong' | 'error'
+  type: 'request' | 'response' | 'http' | 'http-response' | 'notification' | 'welcome' | 'ping' | 'pong' | 'error'
   rid?: string
   /** 请求要落到的出口 id；缺省是以 `/mcp?channel=` 连的那个默认出口。 */
   endpoint?: string
+  /** 透传给本地中心鉴权的请求头（Authorization / X-API-Key）。 */
+  headers?: RelayAuthHeaders
+  /** 外部访问中继的公网 origin，用于拼装 RFC 9728 metadata URL。 */
+  publicOrigin?: string
+  /** 本地中心返回的显式 HTTP 状态码（如 401 / 403）。 */
+  httpStatus?: number
+  /** 本地中心返回的附加 HTTP 响应头（如 WWW-Authenticate）。 */
+  httpHeaders?: Record<string, string>
+  /** 中继透传的 OAuth / Well-Known HTTP 请求。 */
+  http?: RelayHttpRequest
+  /** 本地中心返回的 OAuth / Well-Known HTTP 响应。 */
+  httpResponse?: RelayHttpResponse
   payload?: unknown
   message?: string
   workspace?: string
   /** How long the daemon is willing to wait for one call (approval + shell timeouts). */
   callTimeoutMs?: number
-  /** 分组专属凭证映射：`分组channel -> endpointId`，由中心在握手或配置更新时同步。 */
-  aliases?: Record<string, string>
 }
 
 export interface RoomStatus {
@@ -45,6 +80,7 @@ export interface RoomStatus {
 
 export interface ForwardResult {
   status: number
+  headers?: Record<string, string>
   body?: unknown
 }
 
@@ -58,7 +94,6 @@ export interface ForwardResult {
 export class RelayRoom {
   private socket: WebSocket | null = null
   private pending = new Map<string, PendingCall>()
-  private aliasMap = new Map<string, string>()
   private workspace = ''
   private connectedAt?: string
   private lastSeenAt?: string
@@ -66,14 +101,7 @@ export class RelayRoom {
   private lastActivityAt = Date.now()
   private callTimeoutMs = DEFAULT_CALL_TIMEOUT_MS
 
-  constructor(
-    readonly channel: string,
-    private readonly onAliasesChange?: (room: RelayRoom, aliases: ReadonlyMap<string, string>) => void
-  ) {}
-
-  get aliases(): ReadonlyMap<string, string> {
-    return this.aliasMap
-  }
+  constructor(readonly channel: string) {}
 
   /** True once a daemon has ever attached; used to drop rooms created by a stray request. */
   get everConnected(): boolean {
@@ -106,7 +134,6 @@ export class RelayRoom {
         // ignore
       }
     }
-    this.clearAliases()
     this.failPending('disconnected')
 
     const now = Date.now()
@@ -174,7 +201,12 @@ export class RelayRoom {
    * 由中心自己挑会话。这样公网地址就能写成 `&endpoint=coding` 而不用为每个
    * 出口开一条隧道。
    */
-  async forward(payload: unknown, endpoint = ''): Promise<ForwardResult> {
+  async forward(
+    payload: unknown,
+    endpoint = '',
+    headers?: RelayAuthHeaders,
+    publicOrigin?: string
+  ): Promise<ForwardResult> {
     if (!this.connected) {
       return {
         status: 503,
@@ -202,10 +234,21 @@ export class RelayRoom {
       'id' in payload &&
       (payload as { id?: unknown }).id !== undefined
 
+    const authHeaders = headers && (headers.authorization || headers['x-api-key']) ? headers : undefined
+
     if (!hasId) {
       // JSON-RPC notification: deliver without waiting for a response.
       try {
-        this.socket?.send(JSON.stringify({ type: 'request', rid, payload, endpoint: endpoint || undefined }))
+        this.socket?.send(
+          JSON.stringify({
+            type: 'request',
+            rid,
+            payload,
+            endpoint: endpoint || undefined,
+            headers: authHeaders,
+            publicOrigin
+          })
+        )
       } catch {
         return { status: 502, body: { error: '发送通知失败' } }
       }
@@ -224,7 +267,16 @@ export class RelayRoom {
 
       this.pending.set(rid, { resolve, timer })
       try {
-        this.socket?.send(JSON.stringify({ type: 'request', rid, payload, endpoint: endpoint || undefined }))
+        this.socket?.send(
+          JSON.stringify({
+            type: 'request',
+            rid,
+            payload,
+            endpoint: endpoint || undefined,
+            headers: authHeaders,
+            publicOrigin
+          })
+        )
       } catch {
         clearTimeout(timer)
         this.pending.delete(rid)
@@ -258,11 +310,80 @@ export class RelayRoom {
       }
     }
 
-    return { status: 200, body: outcome.payload }
+    if (outcome.kind === 'http') {
+      return { status: outcome.response.status, headers: outcome.response.headers, body: outcome.response.body }
+    }
+
+    return {
+      status: outcome.httpStatus ?? 200,
+      ...(outcome.httpHeaders ? { headers: outcome.httpHeaders } : {}),
+      body: outcome.payload
+    }
+  }
+
+  /** 透传 OAuth 2.1 / Well-Known HTTP 请求到本地中心。 */
+  async forwardHttp(request: RelayHttpRequest): Promise<RelayHttpResponse> {
+    if (!this.connected) {
+      return {
+        status: 503,
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({
+          error: `mcp-center 未连接：频道 ${this.channel.slice(0, 6)}… 上没有在线中心。`
+        })
+      }
+    }
+    this.lastActivityAt = Date.now()
+
+    if ((this.socket?.bufferedAmount ?? 0) > MAX_BUFFERED_BYTES) {
+      return {
+        status: 503,
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({ error: '本地中心连接发送队列积压过多，请稍后重试' })
+      }
+    }
+
+    if (this.pending.size >= MAX_PENDING_CALLS) {
+      return {
+        status: 429,
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({ error: `本机中继并发请求已达上限（${MAX_PENDING_CALLS}），请稍后重试` })
+      }
+    }
+
+    const rid = crypto.randomUUID()
+    const timeoutMs = Math.min(this.callTimeoutMs, 30_000)
+    const outcome = await new Promise<PendingOutcome>((resolve) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(rid)
+        resolve({ kind: 'timeout' })
+      }, timeoutMs)
+
+      this.pending.set(rid, { resolve, timer })
+      try {
+        this.socket?.send(JSON.stringify({ type: 'http', rid, http: request }))
+      } catch {
+        clearTimeout(timer)
+        this.pending.delete(rid)
+        resolve({ kind: 'send_failed' })
+      }
+    })
+
+    if (outcome.kind === 'http') return outcome.response
+    if (outcome.kind === 'timeout') {
+      return {
+        status: 504,
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({ error: '等待本地中心 OAuth 响应超时' })
+      }
+    }
+    return {
+      status: 503,
+      headers: { 'content-type': 'application/json; charset=utf-8' },
+      body: JSON.stringify({ error: '本地中心连接中断，OAuth 请求未能完成' })
+    }
   }
 
   close(): void {
-    this.clearAliases()
     this.failPending('disconnected')
     const socket = this.socket
     this.socket = null
@@ -278,29 +399,7 @@ export class RelayRoom {
   private detachSocket(socket: WebSocket): void {
     if (this.socket !== socket) return
     this.socket = null
-    this.clearAliases()
     this.failPending('disconnected')
-  }
-
-  private applyAliases(raw: unknown): void {
-    const next = new Map<string, string>()
-    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-      for (const [aliasChannel, endpointId] of Object.entries(raw as Record<string, unknown>)) {
-        if (next.size >= MAX_ALIASES_PER_ROOM) break
-        if (typeof endpointId !== 'string') continue
-        if (aliasChannel === this.channel) continue
-        if (!ALIAS_CHANNEL_PATTERN.test(aliasChannel) || !ALIAS_ENDPOINT_PATTERN.test(endpointId)) continue
-        next.set(aliasChannel, endpointId)
-      }
-    }
-    this.aliasMap = next
-    this.onAliasesChange?.(this, this.aliasMap)
-  }
-
-  private clearAliases(): void {
-    if (this.aliasMap.size === 0) return
-    this.aliasMap = new Map()
-    this.onAliasesChange?.(this, this.aliasMap)
   }
 
   private onMessage(message: RelayEnvelope): void {
@@ -312,12 +411,6 @@ export class RelayRoom {
           Math.max(MIN_CALL_TIMEOUT_MS, Math.round(message.callTimeoutMs))
         )
       }
-      if (message.aliases !== undefined) this.applyAliases(message.aliases)
-      return
-    }
-
-    if (message.type === 'aliases') {
-      this.applyAliases(message.aliases)
       return
     }
 
@@ -338,7 +431,24 @@ export class RelayRoom {
       if (!call) return
       clearTimeout(call.timer)
       this.pending.delete(message.rid)
-      call.resolve({ kind: 'ok', payload: message.payload })
+      call.resolve({
+        kind: 'ok',
+        payload: message.payload,
+        httpStatus: message.httpStatus,
+        httpHeaders: message.httpHeaders
+      })
+      return
+    }
+
+    if (message.type === 'http-response' && message.rid && message.httpResponse) {
+      const call = this.pending.get(message.rid)
+      if (!call) return
+      clearTimeout(call.timer)
+      this.pending.delete(message.rid)
+      call.resolve({
+        kind: 'http',
+        response: message.httpResponse
+      })
     }
   }
 

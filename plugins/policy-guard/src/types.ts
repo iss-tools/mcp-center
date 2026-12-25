@@ -190,6 +190,16 @@ export const DEFAULT_RULES: PolicyRule[] = [
       command: String.raw`^(?:(?:node|npm|pnpm|yarn|go|rustc|cargo|java)\s+(?:-v|--version)|python3?\s+(?:-V|--version))$`
     },
     decision: 'allow'
+  },
+  {
+    id: 'allow-builtin-readonly',
+    note: '内置搜索、翻译与本机只读查询',
+    enabled: true,
+    match: {
+      mcp: ['search', 'translate', 'tts', 'barcode', 'apple', 'macos'],
+      operation: ['read']
+    },
+    decision: 'allow'
   }
 ]
 

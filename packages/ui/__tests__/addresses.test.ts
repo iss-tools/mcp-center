@@ -46,11 +46,11 @@ function makeStatus(overrides: Partial<RuntimeStatus> = {}): RuntimeStatus {
 }
 
 describe('addressesFor', () => {
-  it('分组有独立 channel 时仅使用专属 channel，不泄露全局主 channel', () => {
-    const addrs = addressesFor(makeStatus(), 'team-a', 'dedicated-group-secret')
+  it('公网隧道就绪时使用公网 origin 与 endpoint 参数', () => {
+    const status = makeStatus()
+    const addrs = addressesFor(status, 'team-a')
     expect(addrs.local).toBe('http://127.0.0.1:8899/mcp/team-a')
-    expect(addrs.relay).toBe('https://demo.trycloudflare.com/mcp?channel=dedicated-group-secret')
-    expect(addrs.relay).not.toContain('master-secret-channel')
+    expect(addrs.relay).toBe(`${status.ingress.mcpUrl}&endpoint=team-a`)
     expect(addrs.public).toBe(true)
   })
 

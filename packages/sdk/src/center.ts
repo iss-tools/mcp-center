@@ -77,7 +77,6 @@ export interface McpCenterHandle {
     summaries: () => EndpointSummary[]
     add: (input: Record<string, unknown>) => Endpoint
     update: (id: string, patch: Record<string, unknown>) => Endpoint
-    rotateChannel: (id: string) => Endpoint
     remove: (id: string) => Endpoint
     tools: (endpointId: string) => CatalogTool[]
   }
@@ -156,7 +155,6 @@ function buildHandle(instance: McpCenterInstance): McpCenterHandle {
       summaries: () => runtime.endpointSummaries(),
       add: (input) => runtime.addEndpoint(input),
       update: (id, patch) => runtime.updateEndpoint(id, patch),
-      rotateChannel: (id) => runtime.rotateEndpointChannel(id),
       remove: (id) => runtime.removeEndpoint(id),
       tools: (endpointId) => {
         const view = runtime.viewOf(endpointId)

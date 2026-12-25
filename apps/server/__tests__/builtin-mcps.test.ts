@@ -11,7 +11,7 @@ import {
 } from '@iss-ai/mcp-center-core'
 import { policyGuardPlugin } from '@iss-ai/mcp-center-plugin-policy-guard'
 import { PluginHost } from '@iss-ai/mcp-center-plugin-sdk'
-import { filesMcp, gitMcp, searchMcp, shellMcp } from '../src/builtin-mcps.js'
+import { barcodeMcp, filesMcp, gitMcp, searchMcp, shellMcp, translateMcp, ttsMcp } from '../src/builtin-mcps.js'
 
 let tmp: string
 let outside: string
@@ -203,6 +203,129 @@ describe('内置 MCP 适配层授权与安全校验', () => {
       }
       expect(parsed.defaultProvider).toBe('tavily')
       expect(parsed.searchProviders.find((p) => p.id === 'tavily')?.configured).toBe(true)
+    } finally {
+      runtime.shutdown()
+    }
+  })
+
+  it('policy-guard 放行带 & 查询参数的只读命令，并拦截无路径的 files 读操作', async () => {
+    const policy = policyGuardPlugin.config!.defaults({ workspace: tmp })
+    const webRead = policyGuardPlugin.intercept!(
+      {
+        serverId: 'search',
+        tool: 'web_fetch',
+        operation: 'read',
+        cwd: tmp,
+        command: "web_fetch 'https://example.com/search?a=1&b=2'"
+      },
+      policy
+    )
+    expect(webRead.decision).toBe('allow')
+
+    const macosRead = policyGuardPlugin.intercept!(
+      {
+        serverId: 'macos',
+        tool: 'macos_say_voices',
+        operation: 'read',
+        cwd: tmp,
+        command: 'macos_say_voices'
+      },
+      policy
+    )
+    expect(macosRead.decision).toBe('allow')
+
+    const macosWrite = policyGuardPlugin.intercept!(
+      {
+        serverId: 'macos',
+        tool: 'macos_app_quit',
+        operation: 'execute',
+        cwd: tmp,
+        command: "quit 'TextEdit'"
+      },
+      policy
+    )
+    expect(macosWrite.decision).toBe('ask')
+
+    const missingPath = policyGuardPlugin.intercept!(
+      {
+        serverId: 'files',
+        tool: 'fs_read',
+        operation: 'read',
+        cwd: tmp
+      },
+      policy
+    )
+    expect(missingPath.decision).toBe('deny')
+    expect(missingPath.reason).toContain('缺少目标路径')
+  })
+
+  it('translateMcp 通过 policy-guard 网关执行 translate_languages 与 translate_providers 正常放行并返回 structuredContent', async () => {
+    const pluginHost = new PluginHost([policyGuardPlugin])
+    const mcps = [translateMcp]
+    const config = defaultConfig({ host: pluginHost, builtins: builtinDescriptors(mcps) }, tmp)
+    const runtime = new CenterRuntime(config, { pluginHost, mcps })
+    await runtime.start()
+    try {
+      const langs = await runtime.gateway.callTool('translate__translate_languages', { query: 'zh' }, undefined, {
+        debug: true
+      })
+      expect(langs.isError).toBeFalsy()
+      expect((langs.structuredContent as { count: number }).count).toBe(2)
+
+      const prov = await runtime.gateway.callTool('translate__translate_providers', {}, undefined, { debug: true })
+      expect(prov.isError).toBeFalsy()
+      expect((prov.structuredContent as { providers: unknown[] }).providers.length).toBe(2)
+    } finally {
+      runtime.shutdown()
+    }
+  })
+
+  it('ttsMcp 通过 policy-guard 网关执行 tts_status 正常放行并返回 structuredContent', async () => {
+    const pluginHost = new PluginHost([policyGuardPlugin])
+    const mcps = [ttsMcp]
+    const config = defaultConfig({ host: pluginHost, builtins: builtinDescriptors(mcps) }, tmp)
+    const runtime = new CenterRuntime(config, { pluginHost, mcps })
+    await runtime.start()
+    try {
+      const st = await runtime.gateway.callTool('tts__tts_status', {}, undefined, { debug: true })
+      expect(st.isError).toBeFalsy()
+      expect((st.structuredContent as { provider: string }).provider).toBe('edge-tts')
+    } finally {
+      runtime.shutdown()
+    }
+  })
+
+  it('barcodeMcp 通过 policy-guard 网关执行格式查询、校验与二维码生成（含 image content 块）', async () => {
+    const pluginHost = new PluginHost([policyGuardPlugin])
+    const mcps = [barcodeMcp]
+    const config = defaultConfig({ host: pluginHost, builtins: builtinDescriptors(mcps) }, tmp)
+    const runtime = new CenterRuntime(config, { pluginHost, mcps })
+    await runtime.start()
+    try {
+      const fmts = await runtime.gateway.callTool('barcode__code_list_formats', { category: '2d' }, undefined, {
+        debug: true
+      })
+      expect(fmts.isError).toBeFalsy()
+      expect((fmts.structuredContent as { total: number }).total).toBeGreaterThanOrEqual(4)
+
+      const valid = await runtime.gateway.callTool(
+        'barcode__barcode_validate',
+        { code: '6901234567892', scheme: 'ean13' },
+        undefined,
+        { debug: true }
+      )
+      expect(valid.isError).toBeFalsy()
+      expect((valid.structuredContent as { valid: boolean }).valid).toBe(true)
+
+      const qr = await runtime.gateway.callTool(
+        'barcode__qr_generate',
+        { text: 'https://example.com', outputFormat: 'png' },
+        undefined,
+        { debug: true }
+      )
+      expect(qr.isError).toBeFalsy()
+      expect(qr.content.some((c) => c.type === 'image')).toBe(true)
+      expect((qr.structuredContent as Record<string, unknown>).__mcpImage).toBeUndefined()
     } finally {
       runtime.shutdown()
     }

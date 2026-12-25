@@ -15,10 +15,10 @@ const REAP_INTERVAL_MS = 60_000
 
 const CORS: Record<string, string> = {
   'access-control-allow-origin': '*',
-  'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS',
+  'access-control-allow-methods': 'GET,HEAD,POST,DELETE,OPTIONS',
   'access-control-allow-headers':
-    'content-type,authorization,x-center-channel,x-bridge-channel,mcp-session-id,mcp-protocol-version,accept,last-event-id',
-  'access-control-expose-headers': 'mcp-session-id'
+    'content-type,authorization,x-api-key,x-center-channel,x-bridge-channel,mcp-session-id,mcp-protocol-version,accept,last-event-id,range,x-file-name',
+  'access-control-expose-headers': 'mcp-session-id,www-authenticate,content-range,accept-ranges,content-disposition'
 }
 
 export interface RelayServerOptions {
@@ -51,21 +51,178 @@ function extractBearer(header: string | string[] | undefined): string {
   return match ? match[1] : ''
 }
 
-function json(res: http.ServerResponse, status: number, data: unknown): void {
+function json(
+  res: http.ServerResponse,
+  status: number,
+  data: unknown,
+  extraHeaders: Record<string, string> = {}
+): void {
   const body = JSON.stringify(data)
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'content-length': Buffer.byteLength(body),
-    ...CORS
+    ...CORS,
+    ...extraHeaders
   })
   res.end(body)
+}
+
+const ALLOWED_OAUTH_PATHS = new Set([
+  '/oauth/register',
+  '/oauth/authorize',
+  '/oauth/authorize/status',
+  '/oauth/token',
+  '/oauth/revoke'
+])
+
+interface OAuthRouteMatch {
+  channel?: string
+  pathPrefix: string
+  forwardPath: string
+}
+
+function parseOAuthRoute(url: URL): OAuthRouteMatch | null {
+  const { pathname, search } = url
+
+  // RFC 9728 channel-scoped: /.well-known/oauth-protected-resource/c/<channel>[/mcp]
+  const prScoped = /^\/.well-known\/oauth-protected-resource\/c\/([A-Za-z0-9_-]{8,64})(\/.*)?$/.exec(pathname)
+  if (prScoped) {
+    const channel = prScoped[1]!
+    const suffix = prScoped[2] ?? ''
+    return {
+      channel,
+      pathPrefix: `/c/${channel}`,
+      forwardPath: `/.well-known/oauth-protected-resource${suffix}${search}`
+    }
+  }
+
+  // RFC 8414 channel-scoped: /.well-known/oauth-authorization-server/c/<channel> 或 /c/<channel>/.well-known/oauth-authorization-server
+  const asScopedA = /^\/.well-known\/oauth-authorization-server\/c\/([A-Za-z0-9_-]{8,64})\/?$/.exec(pathname)
+  const asScopedB = /^\/c\/([A-Za-z0-9_-]{8,64})\/.well-known\/oauth-authorization-server\/?$/.exec(pathname)
+  const asChannel = asScopedA?.[1] ?? asScopedB?.[1]
+  if (asChannel) {
+    return {
+      channel: asChannel,
+      pathPrefix: `/c/${asChannel}`,
+      forwardPath: '/.well-known/oauth-authorization-server'
+    }
+  }
+
+  // Channel-scoped OAuth endpoints: /c/<channel>/oauth/<endpoint>
+  const oauthScoped = /^\/c\/([A-Za-z0-9_-]{8,64})(\/oauth\/[a-z/]+)$/.exec(pathname)
+  if (oauthScoped && ALLOWED_OAUTH_PATHS.has(oauthScoped[2]!)) {
+    const channel = oauthScoped[1]!
+    return {
+      channel,
+      pathPrefix: `/c/${channel}`,
+      forwardPath: `${oauthScoped[2]!}${search}`
+    }
+  }
+
+  // Root fallback (single-room relay or ?channel=): /.well-known/oauth-* & /oauth/*
+  const isProtectedResource =
+    pathname === '/.well-known/oauth-protected-resource' ||
+    pathname.startsWith('/.well-known/oauth-protected-resource/')
+  if (
+    isProtectedResource ||
+    pathname === '/.well-known/oauth-authorization-server' ||
+    ALLOWED_OAUTH_PATHS.has(pathname)
+  ) {
+    const qChannel = url.searchParams.get('channel') ?? undefined
+    const validChannel = qChannel && CHANNEL_PATTERN.test(qChannel) ? qChannel : undefined
+    return {
+      channel: validChannel,
+      pathPrefix: isProtectedResource && validChannel ? `/c/${validChannel}` : '',
+      forwardPath: `${pathname}${search}`
+    }
+  }
+
+  return null
+}
+
+function parseFileRoute(url: URL): { channel?: string; forwardPath: string } | null {
+  const { pathname, search } = url
+  const scoped = /^\/c\/([A-Za-z0-9_-]{8,64})(\/files\/[a-f0-9]{16,32})$/.exec(pathname)
+  if (scoped) {
+    return {
+      channel: scoped[1]!,
+      forwardPath: `${scoped[2]!}${search}`
+    }
+  }
+  const direct = /^\/files\/[a-f0-9]{16,32}$/.exec(pathname)
+  if (direct) {
+    const qChannel = url.searchParams.get('channel') ?? undefined
+    const validChannel = qChannel && CHANNEL_PATTERN.test(qChannel) ? qChannel : undefined
+    return {
+      channel: validChannel,
+      forwardPath: `${pathname}${search}`
+    }
+  }
+  return null
+}
+
+function parseApiFilesRoute(url: URL): { channel?: string; forwardPath: string } | null {
+  const { pathname, search } = url
+  const scoped = /^\/c\/([A-Za-z0-9_-]{8,64})(\/api\/v1\/files(?:\/[a-f0-9]{16,32})?)$/.exec(pathname)
+  if (scoped) {
+    return {
+      channel: scoped[1]!,
+      forwardPath: `${scoped[2]!}${search}`
+    }
+  }
+  const direct = /^\/api\/v1\/files(?:\/[a-f0-9]{16,32})?$/.exec(pathname)
+  if (direct) {
+    const qChannel = url.searchParams.get('channel') ?? undefined
+    const validChannel = qChannel && CHANNEL_PATTERN.test(qChannel) ? qChannel : undefined
+    return {
+      channel: validChannel,
+      forwardPath: `${pathname}${search}`
+    }
+  }
+  return null
+}
+
+async function readBuffer(req: http.IncomingMessage, maxBytes: number): Promise<Buffer> {
+  let size = 0
+  const chunks: Buffer[] = []
+  for await (const chunk of req) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
+    size += buffer.length
+    if (size > maxBytes) throw new Error('请求体过大')
+    chunks.push(buffer)
+  }
+  return Buffer.concat(chunks)
+}
+
+function resolvePublicOrigin(req: http.IncomingMessage, fallbackHost: string, fallbackPort: number): string {
+  const fwdProto = String(req.headers['x-forwarded-proto'] ?? '')
+    .split(',')[0]
+    ?.trim()
+    .toLowerCase()
+  let proto = fwdProto === 'https' || fwdProto === 'http' ? fwdProto : ''
+  if (!proto && typeof req.headers['cf-visitor'] === 'string') {
+    try {
+      const parsed = JSON.parse(req.headers['cf-visitor']) as { scheme?: string }
+      if (parsed.scheme === 'https' || parsed.scheme === 'http') proto = parsed.scheme
+    } catch {
+      // ignore
+    }
+  }
+  if (!proto) proto = 'http'
+  const rawHost =
+    String(req.headers['x-forwarded-host'] ?? '')
+      .split(',')[0]
+      ?.trim() ||
+    String(req.headers.host ?? '').trim() ||
+    `${fallbackHost}:${fallbackPort}`
+  return `${proto}://${rawHost}`
 }
 
 function rpcError(res: http.ServerResponse, id: unknown, code: number, message: string): void {
   json(res, 200, { jsonrpc: '2.0', id: id ?? null, error: { code, message } })
 }
 
-async function readJson(req: http.IncomingMessage): Promise<unknown> {
+async function readText(req: http.IncomingMessage): Promise<string> {
   let size = 0
   const chunks: Buffer[] = []
   for await (const chunk of req) {
@@ -74,7 +231,11 @@ async function readJson(req: http.IncomingMessage): Promise<unknown> {
     if (size > MAX_BODY_BYTES) throw new Error('请求体过大')
     chunks.push(buffer)
   }
-  const text = Buffer.concat(chunks).toString('utf8').trim()
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+async function readJson(req: http.IncomingMessage): Promise<unknown> {
+  const text = (await readText(req)).trim()
   if (!text) return undefined
   return JSON.parse(text)
 }
@@ -99,20 +260,6 @@ export async function startRelayServer(options: RelayServerOptions = {}): Promis
   const port = options.port ?? 8787
   const log = options.log ?? (() => undefined)
   const rooms = new Map<string, RelayRoom>()
-  /** 分组独立凭证路由表：`分组channel -> { room, endpoint }`，命中时强制锁定到该出口。 */
-  const aliasRoutes = new Map<string, { room: RelayRoom; endpoint: string }>()
-
-  const syncRoomAliases = (room: RelayRoom, aliases: ReadonlyMap<string, string>): void => {
-    for (const [aliasChannel, target] of aliasRoutes) {
-      if (target.room === room) aliasRoutes.delete(aliasChannel)
-    }
-    for (const [aliasChannel, endpoint] of aliases) {
-      if (rooms.has(aliasChannel)) continue
-      const existing = aliasRoutes.get(aliasChannel)
-      if (existing && existing.room !== room) continue
-      aliasRoutes.set(aliasChannel, { room, endpoint })
-    }
-  }
 
   /** Existing room only — read-only endpoints must not create channels. */
   const existingRoom = (channel: string): RelayRoom | undefined => rooms.get(channel)
@@ -124,7 +271,7 @@ export async function startRelayServer(options: RelayServerOptions = {}): Promis
       log(`频道数已达上限 ${MAX_ROOMS}，拒绝创建新频道`)
       return undefined
     }
-    const created = new RelayRoom(channel, syncRoomAliases)
+    const created = new RelayRoom(channel)
     rooms.set(channel, created)
     log(`新频道 ${channel.slice(0, 6)}… 就绪`)
     return created
@@ -197,15 +344,6 @@ export async function startRelayServer(options: RelayServerOptions = {}): Promis
         json(res, 200, room.status())
         return
       }
-      const alias = aliasRoutes.get(channel)
-      if (alias) {
-        json(res, 200, {
-          ...alias.room.status(),
-          channel: `${channel.slice(0, 6)}…`,
-          endpoint: alias.endpoint
-        })
-        return
-      }
       json(res, 404, { channel: `${channel.slice(0, 6)}…`, connected: false, error: '该频道还没有中心连接过' })
       return
     }
@@ -213,6 +351,157 @@ export async function startRelayServer(options: RelayServerOptions = {}): Promis
     if (url.pathname === '/ws') {
       res.writeHead(426, { 'content-type': 'text/plain; charset=utf-8', ...CORS })
       res.end('Expected WebSocket upgrade')
+      return
+    }
+
+    const publicOrigin = resolvePublicOrigin(req, host, actualPort)
+
+    const oauthMatch = parseOAuthRoute(url)
+    if (oauthMatch) {
+      let targetRoom: RelayRoom | undefined
+      if (oauthMatch.channel) {
+        targetRoom = existingRoom(oauthMatch.channel)
+      } else {
+        const connectedRooms = [...rooms.values()].filter((item) => item.connected)
+        if (connectedRooms.length === 1) {
+          targetRoom = connectedRooms[0]
+        } else if (connectedRooms.length > 1) {
+          json(res, 400, { error: '中继当前连接了多个频道，请通过带频道前缀的 OAuth 地址访问' })
+          return
+        }
+      }
+      if (!targetRoom || !targetRoom.connected) {
+        json(res, 503, { error: 'mcp-center 未连接，无法处理 OAuth 请求' })
+        return
+      }
+      let rawBody: string | undefined
+      if (req.method === 'POST') {
+        try {
+          rawBody = await readText(req)
+        } catch {
+          json(res, 413, { error: '请求体过大' })
+          return
+        }
+      }
+      const forwardHeaders: Record<string, string> = {}
+      if (typeof req.headers['content-type'] === 'string') forwardHeaders['content-type'] = req.headers['content-type']
+      if (typeof req.headers.accept === 'string') forwardHeaders.accept = req.headers.accept
+      const oauthRes = await targetRoom.forwardHttp({
+        method: req.method ?? 'GET',
+        path: oauthMatch.forwardPath,
+        headers: forwardHeaders,
+        body: rawBody,
+        publicOrigin,
+        pathPrefix: oauthMatch.pathPrefix
+      })
+      const outBody = oauthRes.body ?? ''
+      res.writeHead(oauthRes.status, {
+        ...CORS,
+        ...(oauthRes.headers ?? {}),
+        'content-length': Buffer.byteLength(outBody)
+      })
+      res.end(outBody)
+      return
+    }
+
+    const fileMatch = parseFileRoute(url)
+    if (fileMatch) {
+      let targetRoom: RelayRoom | undefined
+      if (fileMatch.channel) {
+        targetRoom = existingRoom(fileMatch.channel)
+      } else {
+        const connectedRooms = [...rooms.values()].filter((item) => item.connected)
+        if (connectedRooms.length === 1) {
+          targetRoom = connectedRooms[0]
+        } else if (connectedRooms.length > 1) {
+          json(res, 400, { error: '中继当前连接了多个频道，请通过带频道前缀的 /c/<channel>/files/<id> 访问' })
+          return
+        }
+      }
+      if (!targetRoom || !targetRoom.connected) {
+        json(res, 503, { error: 'mcp-center 未连接，无法下载临时文件' })
+        return
+      }
+      const forwardHeaders: Record<string, string> = {}
+      if (typeof req.headers.range === 'string') forwardHeaders.range = req.headers.range
+      const fileRes = await targetRoom.forwardHttp({
+        method: req.method ?? 'GET',
+        path: fileMatch.forwardPath,
+        headers: forwardHeaders,
+        publicOrigin
+      })
+      const rawBuf = fileRes.isBase64
+        ? Buffer.from(fileRes.body ?? '', 'base64')
+        : Buffer.from(fileRes.body ?? '', 'utf8')
+      const outHeaders: Record<string, string | number> = {
+        ...CORS,
+        ...(fileRes.headers ?? {})
+      }
+      if (req.method !== 'HEAD') {
+        outHeaders['content-length'] = rawBuf.byteLength
+      }
+      res.writeHead(fileRes.status, outHeaders)
+      res.end(req.method === 'HEAD' ? undefined : rawBuf)
+      return
+    }
+
+    const apiFilesMatch = parseApiFilesRoute(url)
+    if (apiFilesMatch) {
+      if (req.method !== 'GET' && req.method !== 'POST') {
+        json(res, 405, { error: '文件接口仅支持 GET 或 POST' }, { allow: 'GET, POST, OPTIONS' })
+        return
+      }
+      let targetRoom: RelayRoom | undefined
+      if (apiFilesMatch.channel) {
+        targetRoom = existingRoom(apiFilesMatch.channel)
+      } else {
+        const connectedRooms = [...rooms.values()].filter((item) => item.connected)
+        if (connectedRooms.length === 1) {
+          targetRoom = connectedRooms[0]
+        } else if (connectedRooms.length > 1) {
+          json(res, 400, { error: '中继当前连接了多个频道，请通过带频道前缀的 /c/<channel>/api/v1/files 访问' })
+          return
+        }
+      }
+      if (!targetRoom || !targetRoom.connected) {
+        json(res, 503, { error: 'mcp-center 未连接，无法处理文件接口请求' })
+        return
+      }
+      let rawBody: string | undefined
+      let isBase64 = false
+      if (req.method === 'POST') {
+        const maxRelayUploadBytes = 2_800_000
+        try {
+          const buf = await readBuffer(req, maxRelayUploadBytes)
+          rawBody = buf.toString('base64')
+          isBase64 = true
+        } catch {
+          json(res, 413, { ok: false, error: { code: 'PAYLOAD_TOO_LARGE', message: '中继上传上限约 2.6 MB' } })
+          return
+        }
+      }
+      const forwardHeaders: Record<string, string> = {}
+      for (const name of ['authorization', 'x-api-key', 'content-type', 'x-file-name'] as const) {
+        const value = req.headers[name]
+        if (typeof value === 'string') forwardHeaders[name] = value
+      }
+      const apiRes = await targetRoom.forwardHttp({
+        method: req.method ?? 'GET',
+        path: apiFilesMatch.forwardPath,
+        headers: forwardHeaders,
+        body: rawBody,
+        isBase64,
+        publicOrigin
+      })
+      const outBody = apiRes.isBase64
+        ? Buffer.from(apiRes.body ?? '', 'base64')
+        : Buffer.from(apiRes.body ?? '', 'utf8')
+      res.writeHead(apiRes.status, {
+        ...CORS,
+        ...(apiRes.headers ?? {}),
+        'content-length': outBody.byteLength
+      })
+      res.end(outBody)
       return
     }
 
@@ -264,7 +553,12 @@ export async function startRelayServer(options: RelayServerOptions = {}): Promis
         )
         return
       }
-      rpcError(res, null, -32000, 'MCP 端点只接受 JSON-RPC POST；用浏览器直接打开（GET）会返回 405，不代表隧道不通')
+      json(
+        res,
+        405,
+        { error: 'MCP 端点只接受 JSON-RPC POST；用浏览器直接打开（GET）会返回 405，不代表隧道不通' },
+        { allow: 'POST, DELETE, OPTIONS' }
+      )
       return
     }
 
@@ -282,27 +576,31 @@ export async function startRelayServer(options: RelayServerOptions = {}): Promis
       return
     }
 
-    // 先查真实房间，再查分组专属凭证（与 /status 保持一致）：防止别名劫持已有房间。
-    const directRoom = rooms.get(channel)
-    const alias = directRoom ? undefined : aliasRoutes.get(channel)
-    const room = directRoom ?? (alias ? alias.room : roomFor(channel))
+    const room = roomFor(channel)
     if (!room) {
       rpcError(res, message.id, -32002, `本机中继的频道数已达上限（${MAX_ROOMS}），请重启中继或复用已有频道`)
       return
     }
 
-    const targetEndpoint = alias ? alias.endpoint : endpoint
-    const result: ForwardResult = await room.forward(message, targetEndpoint)
+    const authorization = typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined
+    const apiKey = typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'] : undefined
+    const authHeaders = authorization || apiKey ? { authorization, 'x-api-key': apiKey } : undefined
+    const result: ForwardResult = await room.forward(message, endpoint, authHeaders, publicOrigin)
 
     // A request for a channel that never had a daemon leaves an empty room
     // behind; drop it immediately instead of waiting for the reaper.
-    if (!alias && result.status === 503 && !room.connected && !room.everConnected) {
+    if (result.status === 503 && !room.connected && !room.everConnected) {
       rooms.delete(channel)
     }
 
     if (result.status === 202) {
       res.writeHead(202, CORS)
       res.end()
+      return
+    }
+
+    if (result.status === 401 || result.status === 403) {
+      json(res, result.status, result.body ?? { error: '鉴权失败' }, result.headers)
       return
     }
 
@@ -364,8 +662,6 @@ export async function startRelayServer(options: RelayServerOptions = {}): Promis
         log(`频道数已达上限 ${MAX_ROOMS}，拒绝新的中心连接`)
         return
       }
-      // 真实房间接入时清除同名别名路由，避免冲突。
-      aliasRoutes.delete(channel)
       room.attach(ws, workspace)
       log(`中心已连接（频道 ${channel.slice(0, 6)}…）`)
     })

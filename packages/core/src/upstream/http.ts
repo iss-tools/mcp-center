@@ -119,6 +119,7 @@ export class HttpUpstream implements Upstream {
       name: tool.name,
       description: tool.description,
       inputSchema: tool.inputSchema as unknown as Record<string, unknown>,
+      ...(tool.outputSchema ? { outputSchema: tool.outputSchema as unknown as Record<string, unknown> } : {}),
       annotations: tool.annotations as unknown as Record<string, unknown> | undefined
     }))
   }

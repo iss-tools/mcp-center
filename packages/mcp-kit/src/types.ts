@@ -32,6 +32,39 @@ export interface CommandRecord {
   truncated?: boolean
 }
 
+/** 临时文件登记结果，供工具返回值附带外部下载链接。 */
+export interface TempFileHandleResult {
+  fileId: string
+  bucket: 'uploads' | 'artifacts'
+  originalName: string
+  mimeType: string
+  size: number
+  downloadUrl: string
+  expiresAt: string
+}
+
+/** 注入到内置工具集的最小临时文件接口（mcp-kit 不依赖 core 实现）。 */
+export interface TempFileService {
+  readonly enabled: boolean
+  saveArtifact(input: {
+    data: Buffer
+    filename?: string
+    mimeType?: string
+    ttlMs?: number
+    source?: string
+  }): TempFileHandleResult
+  registerExistingFile(
+    filePath: string,
+    opts?: {
+      bucket?: 'uploads' | 'artifacts'
+      originalName?: string
+      mimeType?: string
+      ttlMs?: number
+      source?: string
+    }
+  ): TempFileHandleResult
+}
+
 /**
  * 工具集与中心之间的唯一接口。
  *
@@ -58,6 +91,8 @@ export interface McpDeps {
   log(entry: McpLogInput): void
   /** 可选：持久化命令执行记录（按日期落盘为 JSON）。 */
   recordCommand?(record: CommandRecord): void
+  /** 可选：统一临时文件存储，供生成文件类工具注册签名下载链接。 */
+  tempFiles?: TempFileService
 }
 
 export interface McpTool {
@@ -65,6 +100,8 @@ export interface McpTool {
   description: string
   /** 参数用 zod 声明；网关暴露时转成 JSON Schema。 */
   shape: z.ZodRawShape
+  /** 可选返回值结构（zod raw shape）；声明后对外暴露 MCP outputSchema 并附带 structuredContent。 */
+  outputShape?: z.ZodRawShape
   operation: Operation
   handler(args: Record<string, any>): Promise<CallToolResult>
 }

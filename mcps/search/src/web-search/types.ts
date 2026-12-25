@@ -85,6 +85,10 @@ export interface WebSearchExecutionConfig {
   maxResults?: number
   /** 排除的域名黑名单列表 (如 ['spam.com', 'ad.org']) */
   excludeDomains?: string[]
+  /** 限定搜索域名（单个或多个，如 'github.com' 或 ['docs.python.org', 'pypi.org']） */
+  site?: string | string[]
+  /** 时间范围过滤 */
+  timeRange?: 'day' | 'week' | 'month' | 'year'
   /** 结果文本截断上限 (字符数)，超出将被截断 */
   cutoffLimit?: number
   /** 自定义降级备用服务商标识列表 */
@@ -112,6 +116,10 @@ export interface WebFetchExecutionConfig {
   fallbackProviderIds?: WebSearchProviderType[]
   /** 请求超时时间 (毫秒)，默认 20000ms */
   timeoutMs?: number
+  /** 单页最大响应体字节数（默认 5MB），防止大文件撑爆内存 */
+  maxResponseBytes?: number
+  /** 是否允许访问内网/回环地址（默认 false，防 SSRF） */
+  allowPrivateNetwork?: boolean
   /** 是否使用国内 Jina 镜像加速 (https://r.jinaai.cn) */
   useChinaMirror?: boolean
 }

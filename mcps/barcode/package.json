@@ -1,0 +1,30 @@
+{
+  "name": "@iss-ai/mcp-center-mcp-barcode",
+  "version": "0.2.2",
+  "description": "MCP Center built-in barcode & QR code toolset (generate, decode, batch, structured payloads, check-digit validation)",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "bwip-js": "^4.7.0",
+    "qrcode": "^1.5.4",
+    "zod": "^3.23.8",
+    "zxing-wasm": "^2.2.1"
+  },
+  "devDependencies": {
+    "@types/qrcode": "^1.5.5"
+  }
+}

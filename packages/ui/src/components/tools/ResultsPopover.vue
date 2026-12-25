@@ -2,10 +2,13 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { Check, Copy, History, Pin, RotateCcw, Search, Trash2, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
+import ToolResultViewer from '@/components/tools/ToolResultViewer.vue'
 import { Button } from '@/components/ui/button'
 import { useCenter } from '@/composables/useCenter'
 import { useI18n } from '@/composables/useI18n'
+import { redactLongBase64 } from '@/lib/tool-debug/schema-parser'
 import { extractCopyableFields, type ToolResultRecord } from '@/lib/tool-results'
+import type { ToolCallResponse } from '@/types'
 
 const props = defineProps<{
   records: readonly ToolResultRecord[]
@@ -61,9 +64,24 @@ const dragStyle = computed(() =>
     : undefined
 )
 
+const apiBase = computed(() => center.status.value?.localApi ?? window.location.origin)
+
 const activeRecord = computed(() => {
   if (!props.records.length) return undefined
   return props.records.find((item) => item.id === selectedId.value) ?? props.records[0]
+})
+
+const activeCallResponse = computed<ToolCallResponse | null>(() => {
+  const rec = activeRecord.value
+  if (!rec) return null
+  return {
+    ok: rec.ok,
+    durationMs: rec.durationMs,
+    target: rec.target.startsWith('/mcp/')
+      ? { endpoint: rec.target.slice(5), tool: rec.tool }
+      : { server: rec.target, tool: rec.tool, qualified: rec.tool },
+    result: rec.rawResult
+  }
 })
 
 const copyableFields = computed(() => {
@@ -79,9 +97,10 @@ const filteredFields = computed(() => {
   )
 })
 
-function pretty(text: string): string {
+function pretty(text: string, redact = false): string {
   try {
-    return JSON.stringify(JSON.parse(text), null, 2)
+    const parsed = JSON.parse(text)
+    return JSON.stringify(redact ? redactLongBase64(parsed) : parsed, null, 2)
   } catch {
     return text
   }
@@ -96,6 +115,11 @@ const formattedOutput = computed(() => {
 const formattedArgs = computed(() => {
   if (!activeRecord.value) return '{}'
   return pretty(activeRecord.value.args)
+})
+
+const displayArgs = computed(() => {
+  if (!activeRecord.value) return '{}'
+  return pretty(activeRecord.value.args, true)
 })
 
 function selectRecord(id: number): void {
@@ -300,18 +324,7 @@ onUnmounted(() => {
           </div>
 
           <div v-if="activeRecord" class="min-h-0 min-w-0 space-y-3 overflow-y-auto bg-card p-3">
-            <div>
-              <div class="mb-1 flex items-center justify-between gap-2">
-                <span class="text-[10px] font-medium text-muted-foreground">{{ t('tools.results.tabOutput') }}</span>
-                <Button variant="ghost" size="sm" class="h-5 px-1.5 text-[10px]" @click="copyOutput">
-                  <component :is="copiedKey === '__output__' ? Check : Copy" class="h-3 w-3" />
-                  {{ copiedKey === '__output__' ? t('common.copied') : t('common.copy') }}
-                </Button>
-              </div>
-              <pre
-                class="mono select-text overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-secondary/45 p-2.5 text-[11px] leading-[1.45]"
-                >{{ formattedOutput }}</pre>
-            </div>
+            <ToolResultViewer v-if="activeCallResponse" :result="activeCallResponse" :api-base="apiBase" compact />
 
             <div>
               <div class="mb-1 flex items-center justify-between gap-2">
@@ -323,7 +336,7 @@ onUnmounted(() => {
               </div>
               <pre
                 class="mono select-text overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-secondary/45 p-2 text-[11px] leading-[1.45]"
-                >{{ formattedArgs }}</pre>
+                >{{ displayArgs }}</pre>
             </div>
 
             <details v-if="copyableFields.length" class="rounded-lg border bg-background/60 p-2">

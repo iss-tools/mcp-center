@@ -1,7 +1,6 @@
 import {
   SERVER_ID_PATTERN,
   TOOL_SEPARATOR,
-  normalizeEndpointAuth,
   type ServerEntry,
   type ServerTransport,
   type UpstreamAuth
@@ -156,11 +155,6 @@ export function parseServerInput(
     const auth = given('auth') ? parseUpstreamAuth(input.auth, options.previous?.auth) : options.previous?.auth
     if (auth) entry.auth = auth
   }
-
-  const exitAuth = given('exitAuth')
-    ? normalizeEndpointAuth(input.exitAuth, options.previous?.exitAuth)
-    : options.previous?.exitAuth
-  if (exitAuth) entry.exitAuth = exitAuth
 
   const timeoutMs = given('timeoutMs') ? parseOptionalTimeout(input.timeoutMs) : options.previous?.timeoutMs
   if (timeoutMs !== undefined) entry.timeoutMs = timeoutMs

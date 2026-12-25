@@ -1,4 +1,5 @@
 export * from './runner.js'
+export * from './types.js'
 export * from './modules/vision.js'
 export * from './modules/desktop.js'
 export * from './modules/workspace.js'

@@ -1,10 +1,4 @@
-import {
-  effectiveNaming,
-  endpointAllowsTool,
-  resolveEndpointSources,
-  type CatalogTool,
-  type Endpoint
-} from '@iss-ai/mcp-center-shared'
+import { effectiveNaming, resolveEndpointSources, type CatalogTool, type Endpoint } from '@iss-ai/mcp-center-shared'
 
 /**
  * 一个出口解析后的运行时视图。
@@ -35,10 +29,7 @@ export function buildView(endpoint: Endpoint, catalog: CatalogTool[]): ToolView 
  */
 export function viewTools(view: ToolView, catalog: CatalogTool[]): CatalogTool[] {
   const included = new Set(view.sources)
-  const tools = catalog
-    .filter((tool) => included.has(tool.serverId))
-    .filter((tool) => endpointAllowsTool(view.endpoint, tool.tool, tool.serverId))
-
+  const tools = catalog.filter((tool) => included.has(tool.serverId))
   if (view.naming === 'qualified') return tools
   return tools.map((tool) => ({ ...tool, qualified: tool.tool }))
 }

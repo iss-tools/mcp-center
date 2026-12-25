@@ -85,6 +85,7 @@ export class Discovery {
           qualified: qualifyTool(entry.id, tool.name),
           description: tool.description ?? '',
           inputSchema: tool.inputSchema,
+          ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
           annotations: tool.annotations,
           tags: entry.tags
         })

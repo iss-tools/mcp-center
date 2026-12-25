@@ -8,8 +8,23 @@ import {
   statSpotlightPaths,
   type AppleContext
 } from '../runner.js'
+import type {
+  AppleFileSearchResult,
+  PagesCreateResult,
+  PagesExportResult,
+  PagesFindReplaceResult,
+  PagesInfoResult,
+  PagesInsertTableResult,
+  PagesListSectionsResult,
+  PagesListTemplatesResult,
+  PagesReadResult,
+  PagesWriteResult
+} from '../types.js'
 
-export async function pagesSearch(input: { query: string; limit?: number }, ctx: AppleContext = {}) {
+export async function pagesSearch(
+  input: { query: string; limit?: number },
+  ctx: AppleContext = {}
+): Promise<AppleFileSearchResult> {
   const sanitized = sanitizeMdfindQuery(input.query)
   const limit = input.limit ?? 20
   const paths = await runInLane(OPERATION_PROFILES.spotlight, () =>
@@ -21,7 +36,7 @@ export async function pagesSearch(input: { query: string; limit?: number }, ctx:
   return { count: Math.min(paths.length, limit), files: statSpotlightPaths(paths, limit) }
 }
 
-export async function pagesInfo(input: { file: string }, ctx: AppleContext = {}) {
+export async function pagesInfo(input: { file: string }, ctx: AppleContext = {}): Promise<PagesInfoResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   const script = `
 tell application "Pages"
@@ -46,7 +61,7 @@ end tell`
   }
 }
 
-export async function pagesRead(input: { file: string }, ctx: AppleContext = {}) {
+export async function pagesRead(input: { file: string }, ctx: AppleContext = {}): Promise<PagesReadResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   const script = `
 tell application "Pages"
@@ -68,7 +83,10 @@ end tell`
   return { text, wordCount, pageCount, path: resolved }
 }
 
-export async function pagesWrite(input: { file: string; text: string }, ctx: AppleContext = {}) {
+export async function pagesWrite(
+  input: { file: string; text: string },
+  ctx: AppleContext = {}
+): Promise<PagesWriteResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   const script = `
 tell application "Pages"
@@ -84,7 +102,10 @@ end tell`
   return { path: resolved, written: true }
 }
 
-export async function pagesCreate(input: { file: string; text?: string; template?: string }, ctx: AppleContext = {}) {
+export async function pagesCreate(
+  input: { file: string; text?: string; template?: string },
+  ctx: AppleContext = {}
+): Promise<PagesCreateResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: false })
   const templateClause = input.template
     ? `set doc to make new document with properties {document template:template "${escapeAppleScript(input.template)}"}`
@@ -108,7 +129,7 @@ end tell`
 export async function pagesFindReplace(
   input: { file: string; find: string; replace: string; all?: boolean },
   ctx: AppleContext = {}
-) {
+): Promise<PagesFindReplaceResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   const escapedFind = escapeAppleScript(input.find)
   const escapedReplace = escapeAppleScript(input.replace)
@@ -158,7 +179,10 @@ end tell`
   return { path: resolved, replacements: Number.parseInt(raw.trim(), 10) || 0 }
 }
 
-export async function pagesInsertTable(input: { file: string; data: unknown[][] }, ctx: AppleContext = {}) {
+export async function pagesInsertTable(
+  input: { file: string; data: unknown[][] },
+  ctx: AppleContext = {}
+): Promise<PagesInsertTableResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   if (!Array.isArray(input.data) || input.data.length === 0 || !Array.isArray(input.data[0])) {
     throw new Error('表格数据 data 必须是非空二维数组')
@@ -192,7 +216,10 @@ end tell`
   return { path: resolved, rows: rowCount, columns: colCount, inserted: true }
 }
 
-export async function pagesListSections(input: { file: string }, ctx: AppleContext = {}) {
+export async function pagesListSections(
+  input: { file: string },
+  ctx: AppleContext = {}
+): Promise<PagesListSectionsResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   const script = `
 tell application "Pages"
@@ -239,7 +266,7 @@ end tell`
 export async function pagesExport(
   input: { file: string; format: 'pdf' | 'docx' | 'txt' | 'epub'; dest?: string },
   ctx: AppleContext = {}
-) {
+): Promise<PagesExportResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   const dest = input.dest
     ? resolveLocalPath(input.dest, { workspace: ctx.workspace, mustExist: false })
@@ -261,4 +288,27 @@ end tell`
     getRunner(ctx).runAppleScript(script, { timeoutMs: ctx.timeoutMs ?? 30_000, appName: 'Pages' })
   )
   return { path: dest, format: input.format }
+}
+
+export async function pagesListTemplates(
+  _input: Record<string, never>,
+  ctx: AppleContext = {}
+): Promise<PagesListTemplatesResult> {
+  const script = `
+tell application "Pages"
+  set tplNames to name of every template
+  set oldDelim to AppleScript's text item delimiters
+  set AppleScript's text item delimiters to "|||"
+  set resultText to tplNames as string
+  set AppleScript's text item delimiters to oldDelim
+  return resultText
+end tell`
+  const raw = await runInLane(OPERATION_PROFILES.pages, () =>
+    getRunner(ctx).runAppleScript(script, { timeoutMs: ctx.timeoutMs ?? 20_000, appName: 'Pages' })
+  )
+  const templates = raw
+    .split('|||')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  return { count: templates.length, templates }
 }

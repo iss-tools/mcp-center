@@ -8,7 +8,7 @@ import { PassThrough } from 'node:stream'
 import { URL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApiKeyRecord, verifyApiKeyToken, type CenterRuntime } from '@iss-ai/mcp-center-core'
-import type { ApiKeyRecord, Endpoint } from '@iss-ai/mcp-center-shared'
+import type { ApiKeyRecord, Endpoint, EndpointAuthConfig } from '@iss-ai/mcp-center-shared'
 import { McpOAuthServer } from '../src/oauth/server.js'
 import { HttpExits } from '../src/transports/http-exit.js'
 
@@ -93,19 +93,26 @@ class FakeResponse extends EventEmitter {
   }
 }
 
-function makeMockRuntime(endpoints: Endpoint[], apiKeys: ApiKeyRecord[] = []) {
+function makeMockRuntime(endpoints: Endpoint[], apiKeys: ApiKeyRecord[] = [], defaultExitAuth?: EndpointAuthConfig) {
   const byId = new Map(endpoints.map((ep) => [ep.id, ep]))
   const runtime = {
+    config: {
+      defaultExitAuth
+    },
     onEvent: vi.fn(() => vi.fn()),
     endpointById: vi.fn((id: string) => byId.get(id)),
     endpointSummaries: vi.fn(() =>
       endpoints.map((ep) => ({
+        kind: 'group' as const,
         id: ep.id,
         name: ep.name,
         enabled: ep.enabled,
-        serverCount: 1,
+        sources: [ep.id],
+        allSources: false,
+        naming: 'flat' as const,
+        transports: ['http' as const],
         toolCount: 1,
-        auth: ep.auth
+        path: `/mcp/${ep.id}`
       }))
     ),
     viewOf: vi.fn((id: string) => ({
@@ -124,6 +131,19 @@ function makeMockRuntime(endpoints: Endpoint[], apiKeys: ApiKeyRecord[] = []) {
   return runtime as unknown as CenterRuntime
 }
 
+function makeEndpoint(id: string, name: string): Endpoint {
+  return {
+    id,
+    name,
+    sources: [id],
+    naming: 'flat',
+    transports: ['http'],
+    enabled: true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z'
+  }
+}
+
 describe('McpOAuthServer & HttpExits Auth', () => {
   const tempDirs: string[] = []
   let exits: HttpExits | undefined
@@ -136,12 +156,13 @@ describe('McpOAuthServer & HttpExits Auth', () => {
     }
   })
 
-  it('completes RFC 9728 / 8414 / 7591 / PKCE OAuth 2.1 flow, refresh rotation, and revocation', async () => {
+  it('completes RFC 9728 / 8414 / 7591 / PKCE OAuth 2.1 flow, tool filter, refresh rotation, and revocation', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-center-oauth-'))
     tempDirs.push(dir)
-    const runtime = makeMockRuntime([
-      { id: 'work', name: 'Work', enabled: true, auth: { mode: 'required', allowOAuth: true } }
-    ])
+    const runtime = makeMockRuntime([makeEndpoint('work', 'Work'), makeEndpoint('other', 'Other')], [], {
+      mode: 'required',
+      allowOAuth: true
+    })
     const oauth = new McpOAuthServer(runtime, { filePath: path.join(dir, 'oauth-server.json') })
     const origin = mkUrl('http', '127.0.0.1:8899')
 
@@ -219,16 +240,25 @@ describe('McpOAuthServer & HttpExits Auth', () => {
     expect(requestId).toBeTruthy()
     expect(csrfToken).toBeTruthy()
 
-    // 5. POST /oauth/authorize -> approve
+    // 5. POST /oauth/authorize -> approve with tool filter
     const approveBody = new URLSearchParams({
       request_id: requestId!,
       csrf_token: csrfToken!,
       decision: 'approve',
-      endpoint: 'work'
-    }).toString()
+      endpoint: 'work',
+      tools_allow: 'files__*',
+      tools_deny: 'files__delete'
+    })
+    approveBody.append('scope', 'read')
+    approveBody.append('scope', 'invoke')
     const approveRes = new FakeResponse()
     await oauth.handlePublicRequest(
-      fakeRequest('POST', '/oauth/authorize', { 'content-type': 'application/x-www-form-urlencoded' }, approveBody),
+      fakeRequest(
+        'POST',
+        '/oauth/authorize',
+        { 'content-type': 'application/x-www-form-urlencoded' },
+        approveBody.toString()
+      ),
       approveRes as unknown as http.ServerResponse,
       new URL(mkUrl('http', '127.0.0.1:8899', '/oauth/authorize')),
       origin
@@ -264,7 +294,8 @@ describe('McpOAuthServer & HttpExits Auth', () => {
       kind: 'oauth',
       name: 'Claude Desktop',
       scopes: ['read', 'invoke'],
-      endpoints: ['work']
+      endpoints: ['work'],
+      tools: { allow: ['files__*'], deny: ['files__delete'] }
     })
 
     // 7. Refresh token rotation
@@ -304,23 +335,19 @@ describe('McpOAuthServer & HttpExits Auth', () => {
     expect(oauth.listGrants()).toHaveLength(0)
   })
 
-  it('enforces endpoint auth modes (required, local-open, none) on /mcp/<id>', async () => {
+  it('enforces global defaultExitAuth modes (required, local-open, none) on /mcp/<id>', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-center-exit-auth-'))
     tempDirs.push(dir)
-    const workKey = createApiKeyRecord({ name: 'Work Key', scopes: ['read', 'invoke'], endpoints: ['strict'] }, [])
+    const workKey = createApiKeyRecord({ name: 'Work Key', scopes: ['read', 'invoke'], endpoints: ['work'] }, [])
     const otherKey = createApiKeyRecord(
-      { name: 'Other Key', scopes: ['read', 'invoke'], endpoints: ['open'] },
+      { name: 'Other Key', scopes: ['read', 'invoke'], endpoints: ['other'] },
       workKey.apiKeys
     )
 
-    const runtime = makeMockRuntime(
-      [
-        { id: 'strict', name: 'Strict', enabled: true, auth: { mode: 'required', allowOAuth: true } },
-        { id: 'local', name: 'Local', enabled: true, auth: { mode: 'local-open', allowOAuth: true } },
-        { id: 'open', name: 'Open', enabled: true, auth: { mode: 'none', allowOAuth: false } }
-      ],
-      otherKey.apiKeys
-    )
+    const runtime = makeMockRuntime([makeEndpoint('work', 'Work'), makeEndpoint('other', 'Other')], otherKey.apiKeys, {
+      mode: 'required',
+      allowOAuth: true
+    })
     const oauth = new McpOAuthServer(runtime, { filePath: path.join(dir, 'oauth-server.json') })
     exits = new HttpExits(runtime, oauth)
     const origin = mkUrl('http', '127.0.0.1:8899')
@@ -336,75 +363,335 @@ describe('McpOAuthServer & HttpExits Auth', () => {
       accept: 'application/json, text/event-stream'
     }
 
-    // strict: unauthenticated loopback -> 401 with WWW-Authenticate resource_metadata
+    // required: unauthenticated loopback -> 401 with WWW-Authenticate resource_metadata
     const strictUnauth = new FakeResponse()
     await exits.handle(
-      fakeRequest('POST', '/mcp/strict', baseHeaders, initBody, '127.0.0.1'),
+      fakeRequest('POST', '/mcp/work', baseHeaders, initBody, '127.0.0.1'),
       strictUnauth as unknown as http.ServerResponse,
-      'strict',
+      'work',
       origin
     )
     expect(strictUnauth.statusCode).toBe(401)
     expect(String(strictUnauth.getHeader('www-authenticate'))).toContain('resource_metadata=')
 
-    // strict: wrong endpoint key -> 403
+    // required: wrong endpoint key -> 403
     const strictWrong = new FakeResponse()
     await exits.handle(
-      fakeRequest('POST', '/mcp/strict', { ...baseHeaders, 'x-api-key': otherKey.token }, initBody, '127.0.0.1'),
+      fakeRequest('POST', '/mcp/work', { ...baseHeaders, 'x-api-key': otherKey.token }, initBody, '127.0.0.1'),
       strictWrong as unknown as http.ServerResponse,
-      'strict'
+      'work'
     )
     expect(strictWrong.statusCode).toBe(403)
 
-    // strict: valid key -> 200
+    // required: valid key -> 200
     const strictOk = new FakeResponse()
     await exits.handle(
       fakeRequest(
         'POST',
-        '/mcp/strict',
+        '/mcp/work',
         { ...baseHeaders, authorization: `Bearer ${workKey.token}` },
         initBody,
         '127.0.0.1'
       ),
       strictOk as unknown as http.ServerResponse,
-      'strict'
+      'work'
     )
     expect(strictOk.statusCode).toBe(200)
 
-    // local-open: loopback direct -> 200
+    // Switch global defaultExitAuth to local-open
+    runtime.config.defaultExitAuth = { mode: 'local-open', allowOAuth: true }
+
     const localDirect = new FakeResponse()
     await exits.handle(
-      fakeRequest('POST', '/mcp/local', baseHeaders, initBody, '127.0.0.1'),
+      fakeRequest('POST', '/mcp/work', baseHeaders, initBody, '127.0.0.1'),
       localDirect as unknown as http.ServerResponse,
-      'local'
+      'work'
     )
     expect(localDirect.statusCode).toBe(200)
 
-    // local-open: remote IP without token -> 401
     const localRemote = new FakeResponse()
     await exits.handle(
-      fakeRequest('POST', '/mcp/local', baseHeaders, initBody, '203.0.113.10'),
+      fakeRequest('POST', '/mcp/work', baseHeaders, initBody, '203.0.113.10'),
       localRemote as unknown as http.ServerResponse,
-      'local'
+      'work'
     )
     expect(localRemote.statusCode).toBe(401)
 
-    // local-open: proxied (x-forwarded-for) without token -> 401
     const localProxied = new FakeResponse()
     await exits.handle(
-      fakeRequest('POST', '/mcp/local', { ...baseHeaders, 'x-forwarded-for': '203.0.113.10' }, initBody, '127.0.0.1'),
+      fakeRequest('POST', '/mcp/work', { ...baseHeaders, 'x-forwarded-for': '203.0.113.10' }, initBody, '127.0.0.1'),
       localProxied as unknown as http.ServerResponse,
-      'local'
+      'work'
     )
     expect(localProxied.statusCode).toBe(401)
 
-    // open (mode: none): remote IP without token -> 200
+    // Switch global defaultExitAuth to none
+    runtime.config.defaultExitAuth = { mode: 'none', allowOAuth: false }
+
     const openRemote = new FakeResponse()
     await exits.handle(
-      fakeRequest('POST', '/mcp/open', baseHeaders, initBody, '203.0.113.10'),
+      fakeRequest('POST', '/mcp/work', baseHeaders, initBody, '203.0.113.10'),
       openRemote as unknown as http.ServerResponse,
-      'open'
+      'work'
     )
     expect(openRemote.statusCode).toBe(200)
+  })
+
+  it('blocks direct POST approval from non-local /oauth/authorize and requires local console approval', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-center-oauth-remote-'))
+    tempDirs.push(dir)
+    const runtime = makeMockRuntime([makeEndpoint('work', 'Work')], [], {
+      mode: 'required',
+      allowOAuth: true
+    })
+    const oauth = new McpOAuthServer(runtime, { filePath: path.join(dir, 'oauth-server.json') })
+    const origin = mkUrl('https', 'mcp.example.com')
+    const redirectUri = mkUrl('https', 'client.example.com', '/callback')
+
+    // Register client
+    const regRes = new FakeResponse()
+    await oauth.handlePublicRequest(
+      fakeRequest(
+        'POST',
+        '/oauth/register',
+        { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.5' },
+        { client_name: 'Remote Agent', redirect_uris: [redirectUri] },
+        '203.0.113.5'
+      ),
+      regRes as unknown as http.ServerResponse,
+      new URL(`${origin}/oauth/register`),
+      origin
+    )
+    expect(regRes.statusCode).toBe(201)
+    const { client_id: clientId } = regRes.json<{ client_id: string }>()
+
+    // 1. Remote GET /oauth/authorize -> read-only waiting page (no approval form)
+    const codeVerifier = crypto.randomBytes(32).toString('base64url')
+    const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url')
+    const authUrl = new URL(`${origin}/oauth/authorize`)
+    authUrl.searchParams.set('response_type', 'code')
+    authUrl.searchParams.set('client_id', clientId)
+    authUrl.searchParams.set('redirect_uri', redirectUri)
+    authUrl.searchParams.set('state', 'remote-state')
+    authUrl.searchParams.set('code_challenge', codeChallenge)
+    authUrl.searchParams.set('code_challenge_method', 'S256')
+    authUrl.searchParams.set('scope', 'read invoke')
+
+    const waitRes = new FakeResponse()
+    await oauth.handlePublicRequest(
+      fakeRequest(
+        'GET',
+        authUrl.pathname + authUrl.search,
+        { 'x-forwarded-for': '203.0.113.5' },
+        undefined,
+        '127.0.0.1'
+      ),
+      waitRes as unknown as http.ServerResponse,
+      authUrl,
+      origin
+    )
+    expect(waitRes.statusCode).toBe(200)
+    const waitHtml = waitRes.text()
+    expect(waitHtml).toContain('等待本机机主审批')
+    expect(waitHtml).not.toContain('method="POST"')
+
+    const statusMatch = /\/oauth\/authorize\/status\?id=([^&"]+)&token=([^"&]+)/.exec(waitHtml)
+    expect(statusMatch).toBeTruthy()
+    const pendingId = decodeURIComponent(statusMatch![1])
+    const statusToken = decodeURIComponent(statusMatch![2])
+
+    // 2. Remote POST /oauth/authorize -> hard rejected with 403 even with valid id + token
+    const forgedPost = new FakeResponse()
+    await oauth.handlePublicRequest(
+      fakeRequest(
+        'POST',
+        '/oauth/authorize',
+        { 'content-type': 'application/x-www-form-urlencoded', 'x-forwarded-for': '203.0.113.5' },
+        new URLSearchParams({ request_id: pendingId, csrf_token: statusToken, decision: 'approve' }).toString(),
+        '127.0.0.1'
+      ),
+      forgedPost as unknown as http.ServerResponse,
+      new URL(`${origin}/oauth/authorize`),
+      origin
+    )
+    expect(forgedPost.statusCode).toBe(403)
+    expect(oauth.listPending()).toHaveLength(1)
+
+    // 3. Status endpoint rejects wrong token and reports pending for valid token
+    const badStatusRes = new FakeResponse()
+    await oauth.handlePublicRequest(
+      fakeRequest('GET', `/oauth/authorize/status?id=${pendingId}&token=wrong`, {}),
+      badStatusRes as unknown as http.ServerResponse,
+      new URL(`${origin}/oauth/authorize/status?id=${pendingId}&token=wrong`),
+      origin
+    )
+    expect(badStatusRes.statusCode).toBe(403)
+
+    const pendingStatusRes = new FakeResponse()
+    await oauth.handlePublicRequest(
+      fakeRequest('GET', `/oauth/authorize/status?id=${pendingId}&token=${statusToken}`, {}),
+      pendingStatusRes as unknown as http.ServerResponse,
+      new URL(`${origin}/oauth/authorize/status?id=${pendingId}&token=${statusToken}`),
+      origin
+    )
+    expect(pendingStatusRes.statusCode).toBe(200)
+    expect(pendingStatusRes.json()).toEqual({ status: 'pending' })
+
+    // 4. Local owner approves via console -> status returns resolved redirectUrl once
+    const resolved = oauth.resolvePending(pendingId, 'approve', ['work'], { scopes: ['read'] })
+    expect(resolved?.redirectUrl).toContain('code=mcc_')
+
+    const resolvedStatusRes = new FakeResponse()
+    await oauth.handlePublicRequest(
+      fakeRequest('GET', `/oauth/authorize/status?id=${pendingId}&token=${statusToken}`, {}),
+      resolvedStatusRes as unknown as http.ServerResponse,
+      new URL(`${origin}/oauth/authorize/status?id=${pendingId}&token=${statusToken}`),
+      origin
+    )
+    expect(resolvedStatusRes.statusCode).toBe(200)
+    expect(resolvedStatusRes.json()).toEqual({ status: 'resolved', redirectUrl: resolved!.redirectUrl })
+
+    // Consumed once -> subsequent poll sees expired
+    const secondPollRes = new FakeResponse()
+    await oauth.handlePublicRequest(
+      fakeRequest('GET', `/oauth/authorize/status?id=${pendingId}&token=${statusToken}`, {}),
+      secondPollRes as unknown as http.ServerResponse,
+      new URL(`${origin}/oauth/authorize/status?id=${pendingId}&token=${statusToken}`),
+      origin
+    )
+    expect(secondPollRes.statusCode).toBe(200)
+    expect(secondPollRes.json()).toEqual({ status: 'expired' })
+  })
+
+  it('supports full channel-scoped OAuth 2.1 flow through handleRelayHttpRequest', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-center-oauth-relay-'))
+    tempDirs.push(dir)
+    const runtime = makeMockRuntime([makeEndpoint('search', 'Search')], [], {
+      mode: 'local-open',
+      allowOAuth: true
+    })
+    const oauth = new McpOAuthServer(runtime, { filePath: path.join(dir, 'oauth-server.json') })
+    const publicOrigin = mkUrl('https', 'relay.example.test')
+    const channel = 'chan_relay_123456'
+    const pathPrefix = `/c/${channel}`
+    const redirectUri = mkUrl('http', '127.0.0.1:43210', '/cb')
+
+    // 1. RFC 9728 Protected Resource Metadata via relay
+    const prm = await oauth.handleRelayHttpRequest({
+      method: 'GET',
+      path: '/.well-known/oauth-protected-resource/mcp?endpoint=search',
+      publicOrigin,
+      pathPrefix
+    })
+    expect(prm.status).toBe(200)
+    expect(JSON.parse(prm.body)).toMatchObject({
+      resource: `${publicOrigin}/mcp?channel=${channel}&endpoint=search`,
+      authorization_servers: [`${publicOrigin}${pathPrefix}`]
+    })
+
+    // 2. RFC 8414 Authorization Server Metadata via relay
+    const asm = await oauth.handleRelayHttpRequest({
+      method: 'GET',
+      path: '/.well-known/oauth-authorization-server',
+      publicOrigin,
+      pathPrefix
+    })
+    expect(asm.status).toBe(200)
+    expect(JSON.parse(asm.body)).toMatchObject({
+      issuer: `${publicOrigin}${pathPrefix}`,
+      authorization_endpoint: `${publicOrigin}${pathPrefix}/oauth/authorize`,
+      token_endpoint: `${publicOrigin}${pathPrefix}/oauth/token`,
+      registration_endpoint: `${publicOrigin}${pathPrefix}/oauth/register`
+    })
+
+    // 3. RFC 7591 Dynamic Client Registration via relay
+    const reg = await oauth.handleRelayHttpRequest({
+      method: 'POST',
+      path: '/oauth/register',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ client_name: 'Cherry Studio', redirect_uris: [redirectUri] }),
+      publicOrigin,
+      pathPrefix
+    })
+    expect(reg.status).toBe(201)
+    const { client_id: clientId } = JSON.parse(reg.body) as { client_id: string }
+
+    // 4. GET /oauth/authorize via relay -> remote waiting page with channel-scoped status polling URL
+    const codeVerifier = crypto.randomBytes(32).toString('base64url')
+    const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url')
+    const authParams = new URLSearchParams({
+      response_type: 'code',
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      state: 'relay-state',
+      code_challenge: codeChallenge,
+      code_challenge_method: 'S256',
+      scope: 'read invoke',
+      resource: `${publicOrigin}/mcp?channel=${channel}&endpoint=search`
+    })
+    const waitPage = await oauth.handleRelayHttpRequest({
+      method: 'GET',
+      path: `/oauth/authorize?${authParams.toString()}`,
+      publicOrigin,
+      pathPrefix
+    })
+    expect(waitPage.status).toBe(200)
+    expect(waitPage.body).toContain('等待本机机主审批')
+    expect(waitPage.body).toContain(`${pathPrefix}/oauth/authorize/status?id=`)
+    expect(oauth.listPending()[0]?.endpoints).toEqual(['search'])
+
+    const statusMatch = /\/oauth\/authorize\/status\?id=([^&"]+)&token=([^"&]+)/.exec(waitPage.body)
+    expect(statusMatch).toBeTruthy()
+    const pendingId = decodeURIComponent(statusMatch![1])
+    const statusToken = decodeURIComponent(statusMatch![2])
+
+    // 5. Remote POST /oauth/authorize via relay -> 403
+    const forgedPost = await oauth.handleRelayHttpRequest({
+      method: 'POST',
+      path: '/oauth/authorize',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ request_id: pendingId, csrf_token: statusToken, decision: 'approve' }).toString(),
+      publicOrigin,
+      pathPrefix
+    })
+    expect(forgedPost.status).toBe(403)
+
+    // 6. Local owner approves in console -> waiting page poll gets redirectUrl with code
+    const resolved = oauth.resolvePending(pendingId, 'approve', ['search'])
+    expect(resolved?.redirectUrl).toContain('code=mcc_')
+
+    const statusPoll = await oauth.handleRelayHttpRequest({
+      method: 'GET',
+      path: `/oauth/authorize/status?id=${encodeURIComponent(pendingId)}&token=${encodeURIComponent(statusToken)}`,
+      publicOrigin,
+      pathPrefix
+    })
+    expect(statusPoll.status).toBe(200)
+    const { redirectUrl } = JSON.parse(statusPoll.body) as { redirectUrl: string }
+    const code = new URL(redirectUrl).searchParams.get('code')!
+
+    // 7. POST /oauth/token via relay -> access_token mco_...
+    const tokenRes = await oauth.handleRelayHttpRequest({
+      method: 'POST',
+      path: '/oauth/token',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: redirectUri,
+        client_id: clientId,
+        code_verifier: codeVerifier
+      }).toString(),
+      publicOrigin,
+      pathPrefix
+    })
+    expect(tokenRes.status).toBe(200)
+    const { access_token: accessToken } = JSON.parse(tokenRes.body) as { access_token: string }
+    expect(accessToken.startsWith('mco_')).toBe(true)
+    expect(oauth.verifyAccessToken(accessToken)).toMatchObject({
+      kind: 'oauth',
+      name: 'Cherry Studio',
+      endpoints: ['search']
+    })
   })
 })

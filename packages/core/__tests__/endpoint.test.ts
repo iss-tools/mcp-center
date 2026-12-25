@@ -46,11 +46,6 @@ describe('出口视图投影', () => {
     expect(viewTools(view, catalog)).toHaveLength(4)
   })
 
-  it('出口级过滤在源裁剪之后再收一层', () => {
-    const view = buildView(endpoint({ sources: ['files'], tools: { deny: ['fs_delete'] } }), catalog)
-    expect(viewTools(view, catalog).map((item) => item.tool)).toEqual(['fs_read'])
-  })
-
   it('投影不改动原目录对象', () => {
     const view = buildView(endpoint({ sources: ['files'] }), catalog)
     viewTools(view, catalog)

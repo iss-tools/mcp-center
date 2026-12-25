@@ -1,3 +1,4 @@
+import dns from 'node:dns/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSearchManager, buildProviderConfigs, webFetch, webProviders, webSearch } from '../src/index.js'
 
@@ -5,6 +6,7 @@ const mkUrl = (scheme: string, host: string, suffix = '') => `${scheme}:/` + `/$
 
 describe('mcps/web 工具集', () => {
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
 
@@ -60,6 +62,7 @@ describe('mcps/web 工具集', () => {
 
   it('webFetch 通过 direct reader 提取 HTML 正文并支持截断', async () => {
     const targetUrl = mkUrl('https', 'example.test', '/article')
+    vi.spyOn(dns, 'lookup').mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as never)
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => ({
@@ -82,6 +85,7 @@ describe('mcps/web 工具集', () => {
   it('webFetch 支持单 url 参数，默认使用 Readability + Turndown 转 Markdown 并去噪', async () => {
     const targetUrl = mkUrl('https', 'blog.example.test', '/post')
     const linkHref = mkUrl('https', 'docs.example.test', '/spec')
+    vi.spyOn(dns, 'lookup').mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as never)
     const html = [
       '<!doctype html><html><head><title>Deep Dive</title></head><body>',
       '<nav><a href="/home">Nav Home</a><a href="/pricing">Pricing</a></nav>',
@@ -124,5 +128,59 @@ describe('mcps/web 工具集', () => {
     expect(textRes.format).toBe('text')
     expect(textRes.results[0]?.content).toContain('Model Context Protocol standardizes')
     expect(textRes.results[0]?.content).not.toContain('<article>')
+  })
+
+  it('direct reader 拦截 SSRF 私网地址且不降级到 jina，并直通 JSON 响应', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json; charset=utf-8' }),
+      text: async () => '{"ok":true,"items":[1,2]}'
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const loopbackUrl = mkUrl('http', '127.0.0.1:8899', '/secret')
+    const metadataUrl = mkUrl('http', '169.254.169.254', '/latest/meta-data')
+    const manager = new WebSearchManager({ defaultReaderProviderId: 'direct' })
+
+    const r1 = await webFetch({ url: loopbackUrl, reader: 'direct' }, { manager })
+    expect(r1.results[0]?.content).toContain('出于安全策略')
+    const r2 = await webFetch({ url: metadataUrl, reader: 'direct' }, { manager })
+    expect(r2.results[0]?.content).toContain('出于安全策略')
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    vi.spyOn(dns, 'lookup').mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as never)
+    const jsonRes = await webFetch({ url: mkUrl('https', 'api.example.test', '/data'), reader: 'direct' }, { manager })
+    expect(jsonRes.results[0]?.content).toContain('"ok": true')
+  })
+
+  it('webSearch 主引擎返回空结果时自动降级，并支持 site 与 timeRange 参数', async () => {
+    const capturedQueries: string[] = []
+    class EmptyProvider {
+      async search(query: string) {
+        capturedQueries.push(`empty:${query}`)
+        return { query, providerId: 'empty', results: [] }
+      }
+    }
+    class BackupProvider {
+      async search(query: string) {
+        capturedQueries.push(`backup:${query}`)
+        return {
+          query,
+          providerId: 'backup',
+          results: [{ title: 'Backup Hit', url: mkUrl('https', 'docs.github.com', '/mcp'), content: 'Found' }]
+        }
+      }
+    }
+    const manager = new WebSearchManager({
+      defaultProviderId: 'empty',
+      defaultConfig: { fallbackProviderIds: ['backup'] },
+      providers: [{ id: 'empty' }, { id: 'backup' }],
+      customProviders: { empty: EmptyProvider as never, backup: BackupProvider as never }
+    })
+    const res = await webSearch({ query: 'mcp', site: 'docs.github.com', timeRange: 'week' }, { manager })
+    expect(res.provider).toBe('backup')
+    expect(res.count).toBe(1)
+    expect(capturedQueries[0]).toContain('site:docs.github.com')
   })
 })

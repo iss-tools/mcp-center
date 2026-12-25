@@ -3,22 +3,36 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  macosAppQuit,
+  macosAppsInstalled,
+  macosBrowserActivateTab,
+  macosBrowserCloseTab,
+  macosBrowserOpen,
   macosBrowserTabs,
   macosClipboardRead,
   macosClipboardWrite,
+  macosClipboardWriteImage,
   macosDetectBarcodes,
   macosDetectLanguage,
+  macosDisplaysList,
   macosDocConvert,
+  macosFinderCurrentFolder,
   macosFinderSelection,
   macosImageConvert,
   macosImageInfo,
   macosOcrImage,
+  macosOcrLanguages,
   macosOcrPdf,
+  macosSayVoices,
+  macosScreenshot,
   macosSetVolume,
   macosShortcutsRun,
+  macosSoundsList,
   macosSystemStatus,
   macosToolMap,
   macosToolsSchema,
+  macosWindowManage,
+  resolveLocalPath,
   type MacOsRunner
 } from '../src/index.js'
 
@@ -48,9 +62,9 @@ describe('mcps/macos 工具集', () => {
     return file
   }
 
-  it('导出的 schema 与 toolMap 一一对应（27 个工具）', () => {
-    expect(macosToolsSchema.length).toBe(27)
-    expect(Object.keys(macosToolMap).length).toBe(27)
+  it('导出的 schema 与 toolMap 一一对应（39 个工具）', () => {
+    expect(macosToolsSchema.length).toBe(39)
+    expect(Object.keys(macosToolMap).length).toBe(39)
   })
 
   it('Vision OCR / PDF OCR / 条码识别 / 语种检测正确调用 JXA ObjC Bridge', async () => {
@@ -208,5 +222,150 @@ describe('mcps/macos 工具集', () => {
     expect(conv.dataUri).toBe(dataUri)
 
     await expect(macosOcrImage({}, { runner })).rejects.toThrow(/file.*base64/)
+  })
+
+  it('安全护栏：拦截非 http(s) URL 与软链逃逸，支持窗口管理', async () => {
+    const runner = createMockRunner({
+      runJxa: vi.fn(async () => JSON.stringify({ app: 'Finder', title: 'Home', action: 'tile_left' }))
+    })
+    await expect(macosBrowserOpen({ url: 'file:///etc/hosts' }, { runner })).rejects.toThrow(/http/)
+
+    const linkPath = path.join(os.tmpdir(), `mcp-macos-symlink-${Date.now()}`)
+    fs.symlinkSync('/etc/hosts', linkPath)
+    tempFiles.push(linkPath)
+    expect(() => resolveLocalPath(linkPath, { mustExist: true })).toThrow(/不在允许目录/)
+
+    const win = await macosWindowManage({ app: 'Finder', action: 'tile_left' }, { runner })
+    expect(win.action).toBe('tile_left')
+  })
+
+  it('新增发现/对称工具：voices、sounds、ocrLanguages、displays、installedApps、appQuit、tab/finder/screenshot 增强', async () => {
+    const imgFile = makeTempFile('clip.png')
+    const outShot = path.join(os.tmpdir(), `mcp-macos-shot-${Date.now()}.png`)
+    tempFiles.push(outShot)
+    const execCalls: Array<{ cmd: string; args: string[] }> = []
+
+    const runner = createMockRunner({
+      exec: vi.fn(async (cmd, args) => {
+        execCalls.push({ cmd, args })
+        if (cmd === '/usr/bin/say') {
+          return [
+            'Tingting            zh_CN    # 你好，我叫婷婷。',
+            'Samantha            en_US    # Hello, my name is Samantha.',
+            'Kyoko               ja_JP    # こんにちは、私の名前はKyokoです。'
+          ].join('\n')
+        }
+        if (cmd === '/usr/bin/mdfind') {
+          return '/Applications/Safari.app\n/Applications/Visual Studio Code.app\n'
+        }
+        if (cmd === '/usr/sbin/screencapture') {
+          fs.writeFileSync(outShot, 'png-bytes')
+          return ''
+        }
+        return ''
+      }),
+      runJxa: vi.fn(async (script) => {
+        if (script.includes('supportedRecognitionLanguagesAndReturnError')) {
+          return JSON.stringify({ level: 'accurate', count: 2, languages: ['zh-Hans', 'en-US'] })
+        }
+        if (script.includes('NSPasteboard')) {
+          return JSON.stringify({ written: true, width: 100, height: 80 })
+        }
+        if (script.includes('FinderWindows') || script.includes('finderWindows')) {
+          return JSON.stringify({ hasWindow: true, path: '/Users/demo/Documents' })
+        }
+        if (script.includes('activeTabIndex')) {
+          return JSON.stringify({
+            activated: true,
+            browser: 'Google Chrome',
+            windowIndex: 1,
+            tabIndex: 2,
+            title: 'GitHub',
+            url: 'https://github.com'
+          })
+        }
+        if (script.includes('.close()')) {
+          return JSON.stringify({
+            closed: true,
+            browser: 'Google Chrome',
+            windowIndex: 1,
+            tabIndex: 2,
+            title: 'GitHub',
+            url: 'https://github.com'
+          })
+        }
+        if (script.includes('NSScreen.screens')) {
+          return JSON.stringify([
+            {
+              index: 1,
+              name: 'Built-in Retina Display',
+              isMain: true,
+              scale: 2,
+              frame: { x: 0, y: 0, width: 1512, height: 982 },
+              visibleFrame: { x: 0, y: 38, width: 1512, height: 874 }
+            }
+          ])
+        }
+        if (script.includes('CGWindowListCopyWindowInfo')) {
+          return JSON.stringify({ windowId: 4242 })
+        }
+        if (script.includes('.quit()')) {
+          return JSON.stringify({ quit: true, app: 'TextEdit', wasRunning: true })
+        }
+        return '{}'
+      })
+    })
+
+    const voicesAll = await macosSayVoices({}, { runner })
+    expect(voicesAll.count).toBe(3)
+    expect(voicesAll.voices[0]?.name).toBe('Tingting')
+
+    const voicesZh = await macosSayVoices({ locale: 'zh' }, { runner })
+    expect(voicesZh.count).toBe(1)
+    expect(voicesZh.voices[0]?.locale).toBe('zh_CN')
+
+    const sounds = await macosSoundsList()
+    expect(Array.isArray(sounds.sounds)).toBe(true)
+    expect(sounds.count).toBe(sounds.sounds.length)
+
+    const langs = await macosOcrLanguages({ level: 'accurate' }, { runner })
+    expect(langs.languages).toContain('zh-Hans')
+
+    const clipImg = await macosClipboardWriteImage({ file: imgFile }, { runner })
+    expect(clipImg.written).toBe(true)
+    expect(clipImg.source).toBe('file')
+
+    const folder = await macosFinderCurrentFolder({}, { runner })
+    expect(folder.hasWindow).toBe(true)
+    expect(folder.path).toBe('/Users/demo/Documents')
+
+    const act = await macosBrowserActivateTab({ browser: 'Google Chrome', windowIndex: 1, tabIndex: 2 }, { runner })
+    expect(act.activated).toBe(true)
+
+    const closed = await macosBrowserCloseTab({ browser: 'Google Chrome', windowIndex: 1, tabIndex: 2 }, { runner })
+    expect(closed.closed).toBe(true)
+
+    const displays = await macosDisplaysList({}, { runner })
+    expect(displays.count).toBe(1)
+    expect(displays.displays[0]?.isMain).toBe(true)
+
+    const installed = await macosAppsInstalled({ query: 'code' }, { runner })
+    expect(installed.count).toBe(1)
+    expect(installed.apps[0]?.name).toBe('Visual Studio Code')
+
+    const quitRes = await macosAppQuit({ app: 'TextEdit' }, { runner })
+    expect(quitRes.quit).toBe(true)
+
+    await macosScreenshot({ dest: outShot, region: { x: 10, y: 20, width: 300, height: 200 } }, { runner })
+    expect(
+      execCalls.some(
+        (c) => c.cmd === '/usr/sbin/screencapture' && c.args.includes('-R') && c.args.includes('10,20,300,200')
+      )
+    ).toBe(true)
+
+    await macosScreenshot({ dest: outShot, windowApp: 'Safari' }, { runner })
+    expect(
+      execCalls.some((c) => c.cmd === '/usr/sbin/screencapture' && c.args.includes('-l') && c.args.includes('4242'))
+    ).toBe(true)
   })
 })

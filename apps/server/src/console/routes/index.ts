@@ -8,6 +8,7 @@ import { registerPolicyRoutes } from './policy.js'
 import { registerRelayRoutes } from './relay.js'
 import { registerServerRoutes } from './servers.js'
 import { registerStateRoutes } from './state.js'
+import { registerTempFileRoutes } from './temp-files.js'
 import { registerToolRoutes } from './tools.js'
 
 /** 组装控制台 API 路由。新增接口时只在对应领域文件里加一条。 */
@@ -16,6 +17,7 @@ export function createApiRouter(): ApiRouter {
   registerStateRoutes(router)
   registerServerRoutes(router)
   registerToolRoutes(router)
+  registerTempFileRoutes(router)
   registerPolicyRoutes(router)
   registerEndpointRoutes(router)
   registerApiKeyRoutes(router)

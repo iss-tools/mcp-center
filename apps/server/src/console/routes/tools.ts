@@ -1,9 +1,88 @@
+import { createReadStream } from 'node:fs'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import { getSharedTranslator } from '../../translate.js'
 import { readJsonBody } from '../body.js'
 import type { ApiRouter } from '../router.js'
 
 const MAX_TRANSLATE_ITEMS = 200
 const MAX_TRANSLATE_TEXT_LEN = 4_000
+
+const MEDIA_MIME_BY_EXT: Record<string, string> = {
+  // Audio
+  '.mp3': 'audio/mpeg',
+  '.webm': 'audio/webm',
+  '.ogg': 'audio/ogg',
+  '.opus': 'audio/opus',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.flac': 'audio/flac',
+  '.aiff': 'audio/aiff',
+  '.aif': 'audio/aiff',
+  // Image
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.bmp': 'image/bmp',
+  '.ico': 'image/x-icon',
+  // Document & Subtitle
+  '.pdf': 'application/pdf',
+  '.srt': 'text/plain; charset=utf-8',
+  '.vtt': 'text/vtt; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.csv': 'text/csv; charset=utf-8'
+}
+
+function isInsideDir(target: string, dir: string): boolean {
+  const rel = path.relative(dir, target)
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
+async function resolveAllowedMediaFile(
+  rawPath: string,
+  workspace: string
+): Promise<{ filePath: string; mimeType: string } | { error: string; status: number }> {
+  let realTarget: string
+  try {
+    realTarget = await fs.realpath(rawPath)
+  } catch {
+    return { status: 404, error: '文件不存在' }
+  }
+
+  const ext = path.extname(realTarget).toLowerCase()
+  const mimeType = MEDIA_MIME_BY_EXT[ext]
+  if (!mimeType) {
+    return { status: 403, error: '仅允许预览受支持的媒体或文档格式' }
+  }
+
+  const stat = await fs.stat(realTarget).catch(() => null)
+  if (!stat || !stat.isFile()) {
+    return { status: 404, error: '文件不存在' }
+  }
+
+  const allowedRoots: string[] = []
+  for (const root of [workspace, os.tmpdir()]) {
+    if (!root) continue
+    try {
+      allowedRoots.push(await fs.realpath(root))
+    } catch {
+      allowedRoots.push(path.resolve(root))
+    }
+  }
+
+  if (!allowedRoots.some((root) => isInsideDir(realTarget, root))) {
+    return { status: 403, error: '只允许预览当前工作区或系统临时目录内的媒体或文档文件' }
+  }
+
+  return { filePath: realTarget, mimeType }
+}
 
 function asArguments(value: unknown): Record<string, unknown> | undefined {
   if (value === undefined || value === null) return {}
@@ -125,5 +204,77 @@ export function registerToolRoutes(router: ApiRouter): void {
       durationMs: Date.now() - started,
       result
     })
+  })
+
+  router.add('GET', '/api/tools/media', async ({ req, res, url, runtime, send }) => {
+    const rawPath = (url.searchParams.get('path') ?? '').trim()
+    if (!rawPath) {
+      send(400, { error: 'path 必填' })
+      return
+    }
+    const resolved = await resolveAllowedMediaFile(rawPath, runtime.config.workspace)
+    if ('error' in resolved) {
+      send(resolved.status, { error: resolved.error })
+      return
+    }
+
+    const { filePath, mimeType } = resolved
+    const stat = await fs.stat(filePath)
+    const totalSize = stat.size
+    const download = url.searchParams.get('download') === '1'
+    const fileName = path.basename(filePath).replace(/[\r\n"\\]/g, '_')
+    const asciiName = fileName.replace(/[^\x20-\x7e]/g, '_')
+    const baseHeaders: Record<string, string | number> = {
+      'content-type': mimeType,
+      'x-content-type-options': 'nosniff',
+      'accept-ranges': 'bytes',
+      'cache-control': 'no-store',
+      ...(mimeType === 'image/svg+xml' ? { 'content-security-policy': "default-src 'none'; sandbox" } : {}),
+      ...(download
+        ? {
+            'content-disposition': `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`
+          }
+        : {})
+    }
+
+    const streamFile = (opts?: { start?: number; end?: number }) => {
+      const stream = createReadStream(filePath, opts)
+      stream.on('error', () => {
+        if (!res.headersSent) res.writeHead(500)
+        res.end()
+      })
+      res.on('close', () => stream.destroy())
+      stream.pipe(res)
+    }
+
+    const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : ''
+    const rangeMatch = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim())
+    if (rangeMatch && (rangeMatch[1] || rangeMatch[2]) && totalSize > 0) {
+      const isSuffix = !rangeMatch[1] && Boolean(rangeMatch[2])
+      const start = isSuffix ? Math.max(0, totalSize - Number(rangeMatch[2])) : Number(rangeMatch[1])
+      const end = isSuffix
+        ? totalSize - 1
+        : rangeMatch[2]
+          ? Math.min(totalSize - 1, Number(rangeMatch[2]))
+          : totalSize - 1
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= totalSize) {
+        res.writeHead(416, { 'content-range': `bytes */${totalSize}` })
+        res.end()
+        return
+      }
+      res.writeHead(206, {
+        ...baseHeaders,
+        'content-range': `bytes ${start}-${end}/${totalSize}`,
+        'content-length': end - start + 1
+      })
+      streamFile({ start, end })
+      return
+    }
+
+    res.writeHead(200, {
+      ...baseHeaders,
+      'content-length': totalSize
+    })
+    streamFile()
   })
 }

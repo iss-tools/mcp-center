@@ -47,6 +47,7 @@ export function buildOpenApiSpec(version: string, serverUrl: string): Record<str
                     'FORBIDDEN',
                     'NOT_FOUND',
                     'BAD_REQUEST',
+                    'PAYLOAD_TOO_LARGE',
                     'CONFLICT',
                     'ENDPOINT_DISABLED',
                     'INTERNAL_ERROR'
@@ -300,6 +301,52 @@ export function buildOpenApiSpec(version: string, serverUrl: string): Record<str
           summary: 'SSE 实时事件流：审批、日志、工具目录变更（scope: read，支持 Bearer 头或 ?token=）',
           security: bearer,
           responses: { '200': { description: 'text/event-stream' }, '401': errorResponse, '403': errorResponse }
+        }
+      },
+      '/api/v1/files': {
+        post: {
+          summary: '上传临时文件至 uploads 目录（scope: invoke 或 admin；支持 raw 二进制或 JSON base64/dataUri）',
+          security: bearer,
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    filename: { type: 'string' },
+                    mimeType: { type: 'string' },
+                    base64: { type: 'string' },
+                    dataUri: { type: 'string' }
+                  }
+                }
+              },
+              'application/octet-stream': {
+                schema: { type: 'string', format: 'binary' }
+              }
+            }
+          },
+          responses: {
+            '201': { description: '上传成功，返回 fileId 与签名 downloadUrl' },
+            '400': errorResponse,
+            '401': errorResponse,
+            '403': errorResponse,
+            '409': errorResponse,
+            '413': errorResponse
+          }
+        }
+      },
+      '/api/v1/files/{id}': {
+        get: {
+          summary: '查询临时文件元数据与最新签名下载地址（scope: read 或 invoke）',
+          security: bearer,
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: '文件元数据' },
+            '401': errorResponse,
+            '403': errorResponse,
+            '404': errorResponse
+          }
         }
       }
     }

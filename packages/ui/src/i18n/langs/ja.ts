@@ -397,6 +397,28 @@ export const ja: Record<MessageKey, string> = {
   'tools.result.err': 'ツールがエラーを返しました',
   'tools.result.nonText': '{type} コンテンツ{mime}が返されました（コンソールはテキストのみ表示）',
   'tools.result.noContent': '結果に content 配列がありません。',
+  'tools.audio.download': '音声をダウンロード',
+  'tools.subtitle.copy': '字幕をコピー',
+  'tools.subtitle.download': 'ダウンロード',
+  'tools.form.requiredGroup': '必須パラメータ',
+  'tools.form.optionalGroup': 'オプション / 詳細',
+  'tools.form.addItem': '項目を追加',
+  'tools.form.addPair': 'キーと値を追加',
+  'tools.form.keyPlaceholder': 'キー',
+  'tools.form.valuePlaceholder': '値',
+  'tools.form.outputSchema': '出力スキーマ (outputSchema)',
+  'tools.form.fillExample': '例を入力',
+  'tools.form.reset': 'リセット',
+  'tools.result.tabPreview': 'プレビュー',
+  'tools.result.tabJson': 'JSON',
+  'tools.result.tabRaw': '生データ',
+  'tools.table.search': '行を絞り込む…',
+  'tools.table.rows': '{count} 行',
+  'tools.table.showMore': 'さらに表示（残り {remaining} 行）',
+  'tools.pdf.preview': 'PDF をプレビュー',
+  'tools.pdf.hide': 'プレビューを閉じる',
+  'tools.image.download': '画像をダウンロード',
+  'tools.srt.import': '字幕ファイルを読み込む',
   'tools.httpTitle': '同等の HTTP リクエスト',
   'tools.selectPrompt':
     '左側からツールを選択してください。表示されない場合は MCP が接続・有効化されているか確認してください。',
@@ -448,6 +470,15 @@ export const ja: Record<MessageKey, string> = {
 
   'builtin.mcp.search.desc':
     'マルチエンジン Web 検索とページ本文抽出（API キー不要の既定エンジンと自動フォールバック対応）',
+  'builtin.mcp.translate.name': '翻訳ツール',
+  'builtin.mcp.translate.desc':
+    'API キー不要のテキスト・一括翻訳、言語検出、対応言語一覧（Google / Edge 自動フォールバックとローカルキャッシュ対応）',
+  'builtin.mcp.tts.name': '音声合成ツール',
+  'builtin.mcp.tts.desc':
+    'API キー不要の Edge TTS：全ニューラル音声フィルタ、話速・ピッチ調整、単発・一括音声生成、SRT 字幕の双方向対応',
+  'builtin.mcp.barcode.name': 'バーコード・QRコードツール',
+  'builtin.mcp.barcode.desc':
+    'オフラインQRおよび13種の1D/2Dバーコード生成、画像読み取り、Wi-Fi/vCard/TOTPペイロード構築、一括生成とチェックデジット検証',
   'builtin.mcp.apple.name': 'Apple アプリツール',
   'builtin.mcp.apple.desc':
     'macOS ローカルアプリ連携（Numbers / Pages / Keynote / メモ / メール / カレンダー / リマインダー / 連絡先）',
@@ -954,5 +985,35 @@ export const ja: Record<MessageKey, string> = {
   'settings.api.expiresLabel': '期限 {time}',
   'settings.oauth.title': 'OAuth 2.1 認可済みクライアント',
   'settings.oauth.empty': 'OAuth 2.1 で認可された MCP クライアントはまだありません',
-  'settings.oauth.revoked': 'OAuth 認可を取り消しました'
+  'settings.oauth.revoked': 'OAuth 認可を取り消しました',
+  'system.temp.title': '一時ファイル・生成物ストレージ',
+  'system.temp.desc':
+    'アップロードとツール生成物の一時ディレクトリ、署名付きダウンロード、容量制限、定期クリーンアップを管理します。',
+  'system.temp.cleanupBtn': '今すぐクリーンアップ',
+  'system.temp.cleanedToast': '{count} 個のファイルを削除し、{size} を解放しました',
+  'system.temp.statUploads': 'アップロード',
+  'system.temp.statArtifacts': '生成物',
+  'system.temp.statTotal': '使用量 / 上限',
+  'system.temp.enabledLabel': '一時ファイルストレージを有効化',
+  'system.temp.enabledHint': '無効にすると署名付きダウンロードリンクの生成と /api/v1/files アップロードを停止します。',
+  'system.temp.dirLabel': 'カスタム一時ディレクトリ（空欄で ~/.mcp-center/temp）',
+  'system.temp.dirHint': 'uploads/ と artifacts/ のサブディレクトリに自動で分かれます。',
+  'system.temp.uploadTtlLabel': 'アップロード有効期限（分、既定 60）',
+  'system.temp.artifactTtlLabel': '生成物有効期限（時間、既定 24）',
+  'system.temp.cleanupIntervalLabel': 'クリーンアップ周期（分、既定 15）',
+  'system.temp.maxUploadLabel': 'アップロード上限（MB、既定 20）',
+  'system.temp.maxTotalLabel': '総容量上限（MB、既定 1024）',
+  'system.temp.lastCleanup': 'Last cleanup: {time}',
+  'system.openConnectionSettings': '接続設定を開く',
+  'settings.multiNodeTitle': 'マルチノード・共有リレー設定ガイド',
+  'settings.multiNodeStep1':
+    'ハブ端末で単独リレーを起動：docker compose --profile relay up -d（既定ポート 8788、RELAY_DAEMON_SECRET の設定を推奨）。',
+  'settings.multiNodeStep2':
+    '各 mcp-center ノードの上記リレー URL を共有リレーに向け、同じ RELAY_DAEMON_SECRET 環境変数を設定します。',
+  'settings.multiNodeStep3':
+    'マシンごとに一意のチャンネル識別子（channel）を維持すれば、同一リレーを競合なく共有できます。',
+  'settings.multiNodeStep4':
+    '外部クライアントやマシン間のファイル送受信は /c/<channel>/... プレフィックス経由でルーティングされます：',
+  'settings.multiNodeHint':
+    '例示 URL は現在の公開入口またはリレー URL を元に生成されています。公開時は API Key または OAuth 2.1 を有効化してください。'
 }

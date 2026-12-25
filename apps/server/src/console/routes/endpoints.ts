@@ -38,16 +38,6 @@ export function registerEndpointRoutes(router: ApiRouter): void {
     }
   })
 
-  router.add('POST', /^\/api\/endpoints\/([^/]+)\/rotate-channel$/, ({ runtime, send }, match) => {
-    const id = decodePathParam(match?.[1], '出口 ID')
-    try {
-      const endpoint = runtime.rotateEndpointChannel(id)
-      send(200, { ok: true, endpoint })
-    } catch (error) {
-      send(400, { error: messageOf(error) })
-    }
-  })
-
   router.add('DELETE', /^\/api\/endpoints\/([^/]+)$/, ({ runtime, send }, match) => {
     const id = decodePathParam(match?.[1], '出口 ID')
     try {

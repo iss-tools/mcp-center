@@ -40,7 +40,8 @@ export function registerServerRoutes(router: ApiRouter): void {
             tools: runtime.discovery.toolsOf(entry.id).map((tool) => ({
               name: tool.name,
               description: tool.description ?? '',
-              inputSchema: tool.inputSchema
+              inputSchema: tool.inputSchema,
+              ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {})
             })),
             resources: runtime.discovery.resourcesOf(entry.id),
             prompts: runtime.discovery.promptsOf(entry.id),

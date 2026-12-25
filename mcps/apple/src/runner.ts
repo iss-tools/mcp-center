@@ -40,71 +40,77 @@ export const OPERATION_PROFILES: Record<string, OperationProfile> = {
     name: 'numbers',
     lane: 'numbers',
     timeoutMs: 30_000,
-    queueTimeoutMs: 1_000,
+    queueTimeoutMs: 15_000,
     maxOutputBytes: LARGE_OUTPUT_BYTES
   },
-  pages: { name: 'pages', lane: 'pages', timeoutMs: 30_000, queueTimeoutMs: 1_000, maxOutputBytes: LARGE_OUTPUT_BYTES },
+  pages: {
+    name: 'pages',
+    lane: 'pages',
+    timeoutMs: 30_000,
+    queueTimeoutMs: 15_000,
+    maxOutputBytes: LARGE_OUTPUT_BYTES
+  },
   keynote: {
     name: 'keynote',
     lane: 'keynote',
     timeoutMs: 30_000,
-    queueTimeoutMs: 1_000,
+    queueTimeoutMs: 15_000,
     maxOutputBytes: LARGE_OUTPUT_BYTES
   },
   notes: {
     name: 'notes',
     lane: 'notes',
     timeoutMs: 20_000,
-    queueTimeoutMs: 1_000,
+    queueTimeoutMs: 15_000,
     maxOutputBytes: DEFAULT_OUTPUT_BYTES
   },
   mailMetadata: {
     name: 'mail.metadata',
     lane: 'mail',
     timeoutMs: 15_000,
-    queueTimeoutMs: 500,
+    queueTimeoutMs: 10_000,
     maxOutputBytes: DEFAULT_OUTPUT_BYTES
   },
   mailScan: {
     name: 'mail.scan',
     lane: 'mail',
     timeoutMs: 30_000,
-    queueTimeoutMs: 500,
+    queueTimeoutMs: 10_000,
     maxOutputBytes: DEFAULT_OUTPUT_BYTES
   },
   mailWrite: {
     name: 'mail.write',
     lane: 'mail',
     timeoutMs: 20_000,
-    queueTimeoutMs: 500,
+    queueTimeoutMs: 10_000,
     maxOutputBytes: DEFAULT_OUTPUT_BYTES
   },
   calendar: {
     name: 'calendar',
     lane: 'calendar',
     timeoutMs: 20_000,
-    queueTimeoutMs: 1_000,
+    queueTimeoutMs: 15_000,
     maxOutputBytes: DEFAULT_OUTPUT_BYTES
   },
   reminders: {
     name: 'reminders',
     lane: 'reminders',
     timeoutMs: 20_000,
-    queueTimeoutMs: 1_000,
+    queueTimeoutMs: 15_000,
     maxOutputBytes: DEFAULT_OUTPUT_BYTES
   },
   contacts: {
     name: 'contacts',
     lane: 'contacts',
     timeoutMs: 20_000,
-    queueTimeoutMs: 1_000,
+    queueTimeoutMs: 15_000,
     maxOutputBytes: DEFAULT_OUTPUT_BYTES
   },
   spotlight: {
     name: 'spotlight',
     lane: 'spotlight',
     timeoutMs: 15_000,
-    queueTimeoutMs: 500,
+    queueTimeoutMs: 10_000,
     maxOutputBytes: DEFAULT_OUTPUT_BYTES
   }
 }
@@ -367,6 +373,26 @@ export function parseA1Range(range: string): CellRange {
   return { startRow: start.row, startCol: start.col, endRow: end.row, endCol: end.col }
 }
 
+function resolveRealPath(target: string): string {
+  try {
+    return fs.realpathSync(target)
+  } catch {
+    const missing: string[] = []
+    let cur = target
+    while (true) {
+      const parent = path.dirname(cur)
+      if (parent === cur) return target
+      missing.unshift(path.basename(cur))
+      cur = parent
+      try {
+        return path.join(fs.realpathSync(cur), ...missing)
+      } catch {
+        // continue walking up to the nearest existing ancestor
+      }
+    }
+  }
+}
+
 export function resolveLocalPath(rawPath: string, opts: { workspace?: string; mustExist?: boolean } = {}): string {
   const trimmed = rawPath.trim()
   if (!trimmed) throw new Error('文件路径不能为空')
@@ -379,19 +405,20 @@ export function resolveLocalPath(rawPath: string, opts: { workspace?: string; mu
     ? path.resolve(expanded)
     : path.resolve(opts.workspace ?? os.homedir(), expanded)
 
-  const home = path.resolve(os.homedir())
-  const tmp = path.resolve(os.tmpdir())
-  const ws = opts.workspace ? path.resolve(opts.workspace) : undefined
+  const home = resolveRealPath(path.resolve(os.homedir()))
+  const tmp = resolveRealPath(path.resolve(os.tmpdir()))
+  const ws = opts.workspace ? resolveRealPath(path.resolve(opts.workspace)) : undefined
   const allowedRoots = [home, tmp, ...(ws ? [ws] : [])]
-  const inAllowed = allowedRoots.some((root) => resolved === root || resolved.startsWith(`${root}${path.sep}`))
+  const realTarget = resolveRealPath(resolved)
+  const inAllowed = allowedRoots.some((root) => realTarget === root || realTarget.startsWith(`${root}${path.sep}`))
   if (!inAllowed) {
     throw new Error(`路径不在允许目录（用户主目录 / 临时目录 / 工作区）内：${resolved}`)
   }
 
-  if (opts.mustExist !== false && !fs.existsSync(resolved)) {
+  if (opts.mustExist !== false && !fs.existsSync(realTarget)) {
     throw new Error(`文件不存在：${resolved}`)
   }
-  return resolved
+  return realTarget
 }
 
 export function assertIsoDateRangeWithinDays(start: string, end: string, maxDays: number, toolName: string): void {

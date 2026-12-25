@@ -155,21 +155,4 @@ describe('upstream auth helpers', () => {
 
     expect(verifyApiKeyToken(expired.token, expired.apiKeys)).toBeNull()
   })
-
-  it('propagates ServerEntry.exitAuth to derived serverEndpoint', async () => {
-    const { parseServerInput } = await import('@iss-ai/mcp-center-core')
-    const { serverEndpoint } = await import('@iss-ai/mcp-center-shared')
-
-    const parsed = parseServerInput(
-      {
-        id: 'files',
-        name: 'Files',
-        transport: 'builtin',
-        exitAuth: { mode: 'required', allowOAuth: true }
-      },
-      { existing: [] }
-    )
-    expect(parsed.exitAuth).toEqual({ mode: 'required', allowOAuth: true })
-    expect(serverEndpoint(parsed).auth).toEqual({ mode: 'required', allowOAuth: true })
-  })
 })

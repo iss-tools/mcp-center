@@ -1,8 +1,16 @@
 import type http from 'node:http'
 import type { URL } from 'node:url'
-import type { CenterRuntime, RuntimeEvent } from '@iss-ai/mcp-center-core'
-import { apiKeyAllowsEndpoint, apiKeyHasScope, type ApiKeyRecord, type ApiKeyScope } from '@iss-ai/mcp-center-shared'
+import { TempFileSizeError, type CenterRuntime, type RuntimeEvent } from '@iss-ai/mcp-center-core'
+import {
+  effectiveEndpointAuth,
+  principalAllowsEndpoint,
+  principalHasScope,
+  type ApiKeyScope,
+  type AuthPrincipal
+} from '@iss-ai/mcp-center-shared'
+import { extractRequestToken, resolveRequestPrincipal } from '../auth.js'
 import { clampLimit, decodePathParam, HttpError, readJsonBody } from '../console/body.js'
+import type { McpOAuthServer } from '../oauth/server.js'
 import {
   buildEndpointOpenApiSpec,
   exportFunctionTools,
@@ -17,13 +25,21 @@ import { buildOpenApiSpec } from './openapi.js'
 const MAX_TOOL_CALL_BYTES = 30 * 1024 * 1024
 
 export type ApiV1ErrorCode =
-  'UNAUTHORIZED' | 'FORBIDDEN' | 'NOT_FOUND' | 'BAD_REQUEST' | 'CONFLICT' | 'ENDPOINT_DISABLED' | 'INTERNAL_ERROR'
+  | 'UNAUTHORIZED'
+  | 'FORBIDDEN'
+  | 'NOT_FOUND'
+  | 'BAD_REQUEST'
+  | 'PAYLOAD_TOO_LARGE'
+  | 'CONFLICT'
+  | 'ENDPOINT_DISABLED'
+  | 'INTERNAL_ERROR'
 
 export interface ApiV1Context {
   req: http.IncomingMessage
   res: http.ServerResponse
   url: URL
   runtime: CenterRuntime
+  oauth?: McpOAuthServer
   cors: Record<string, string>
   send: (status: number, data: unknown) => void
 }
@@ -32,36 +48,45 @@ function sendError(send: ApiV1Context['send'], status: number, code: ApiV1ErrorC
   send(status, { ok: false, error: { code, message } })
 }
 
-function extractBearerToken(req: http.IncomingMessage, url: URL, allowQueryToken: boolean): string | null {
-  const auth = req.headers.authorization
-  if (typeof auth === 'string') {
-    const match = /^Bearer\s+(.+)$/i.exec(auth.trim())
-    if (match?.[1]?.trim()) return match[1].trim()
+function requireAuth(ctx: ApiV1Context, anyOfScopes: ApiKeyScope[], allowQueryToken = false): AuthPrincipal | null {
+  const token = extractRequestToken(ctx.req, ctx.url, allowQueryToken)
+  if (!token) {
+    sendError(ctx.send, 401, 'UNAUTHORIZED', '缺少 Authorization: Bearer <token> 或 X-API-Key 凭证')
+    return null
   }
-  if (allowQueryToken) {
-    const queryToken = url.searchParams.get('token')?.trim()
-    if (queryToken) return queryToken
+  const allowOAuth = effectiveEndpointAuth(ctx.runtime.config?.defaultExitAuth).allowOAuth !== false
+  const principal = resolveRequestPrincipal(ctx.runtime, ctx.oauth, token, allowOAuth)
+  if (!principal) {
+    sendError(ctx.send, 401, 'UNAUTHORIZED', '凭证无效、已过期或已停用')
+    return null
   }
-  return null
+  const permitted = anyOfScopes.some((scope) => principalHasScope(principal, scope))
+  if (!permitted) {
+    sendError(ctx.send, 403, 'FORBIDDEN', `当前凭证缺少所需权限（需要 ${anyOfScopes.join(' 或 ')}）`)
+    return null
+  }
+  return principal
 }
 
-function requireAuth(ctx: ApiV1Context, anyOfScopes: ApiKeyScope[], allowQueryToken = false): ApiKeyRecord | null {
-  const token = extractBearerToken(ctx.req, ctx.url, allowQueryToken)
-  if (!token) {
-    sendError(ctx.send, 401, 'UNAUTHORIZED', '缺少 Authorization: Bearer <api-key> 凭证')
+function ensureEndpointAccess(
+  ctx: ApiV1Context,
+  principal: AuthPrincipal,
+  endpointId: string
+): { endpoint: NonNullable<ReturnType<CenterRuntime['endpointById']>> } | null {
+  if (!principalAllowsEndpoint(principal, endpointId)) {
+    sendError(ctx.send, 403, 'FORBIDDEN', `当前凭证无权访问出口 ${endpointId}`)
     return null
   }
-  const key = ctx.runtime.verifyApiKey(token)
-  if (!key) {
-    sendError(ctx.send, 401, 'UNAUTHORIZED', 'API Key 无效或已停用')
+  const endpoint = ctx.runtime.endpointById(endpointId)
+  if (!endpoint) {
+    sendError(ctx.send, 404, 'NOT_FOUND', `出口 ${endpointId} 不存在`)
     return null
   }
-  const permitted = anyOfScopes.some((scope) => apiKeyHasScope(key, scope))
-  if (!permitted) {
-    sendError(ctx.send, 403, 'FORBIDDEN', `当前 API Key 缺少所需权限（需要 ${anyOfScopes.join(' 或 ')}）`)
+  if (!endpoint.enabled) {
+    sendError(ctx.send, 409, 'ENDPOINT_DISABLED', `出口 ${endpointId} 已停用`)
     return null
   }
-  return key
+  return { endpoint }
 }
 
 function asArguments(value: unknown): Record<string, unknown> | undefined {
@@ -118,7 +143,8 @@ function messageOf(error: unknown): string {
  * 面向外部集成的公共 REST + SSE 路由分发器（`/api/v1/*`）。
  *
  * 与控制台内部接口隔离：
- * - 不要求 `x-mcp-center: 1` 头，统一使用标准 `Authorization: Bearer <token>` 鉴权；
+ * - 不要求 `x-mcp-center: 1` 头，统一复用双凭证体系（API Key `mc_...` 与 OAuth 2.1 `mco_...`）；
+ * - 支持 `Authorization: Bearer <token>` 与 `X-API-Key: <token>`；
  * - 所有错误返回统一结构 `{ ok: false, error: { code, message } }`；
  * - 完整复用源级开关、出口裁剪、权限策略与审计日志。
  */
@@ -140,31 +166,21 @@ export async function dispatchApiV1(ctx: ApiV1Context): Promise<void> {
 
     // 2. 数据面：出口列表、工具清单与工具调用
     if (method === 'GET' && pathname === '/api/v1/endpoints') {
-      const key = requireAuth(ctx, ['invoke', 'read'])
-      if (!key) return
-      const endpoints = runtime.endpointSummaries().filter((item) => apiKeyAllowsEndpoint(key, item.id))
+      const principal = requireAuth(ctx, ['invoke', 'read'])
+      if (!principal) return
+      const endpoints = runtime.endpointSummaries().filter((item) => principalAllowsEndpoint(principal, item.id))
       send(200, { ok: true, endpoints })
       return
     }
 
     const endpointToolsMatch = /^\/api\/v1\/endpoints\/([^/]+)\/tools$/.exec(pathname)
     if (method === 'GET' && endpointToolsMatch) {
-      const key = requireAuth(ctx, ['invoke', 'read'])
-      if (!key) return
+      const principal = requireAuth(ctx, ['invoke', 'read'])
+      if (!principal) return
       const endpointId = decodePathParam(endpointToolsMatch[1], '出口 ID')
-      if (!apiKeyAllowsEndpoint(key, endpointId)) {
-        sendError(send, 403, 'FORBIDDEN', `当前 API Key 无权访问出口 ${endpointId}`)
-        return
-      }
-      const endpoint = runtime.endpointById(endpointId)
-      if (!endpoint) {
-        sendError(send, 404, 'NOT_FOUND', `出口 ${endpointId} 不存在`)
-        return
-      }
-      if (!endpoint.enabled) {
-        sendError(send, 409, 'ENDPOINT_DISABLED', `出口 ${endpointId} 已停用`)
-        return
-      }
+      const access = ensureEndpointAccess(ctx, principal, endpointId)
+      if (!access) return
+      const { endpoint } = access
       send(200, {
         ok: true,
         endpoint: {
@@ -173,30 +189,20 @@ export async function dispatchApiV1(ctx: ApiV1Context): Promise<void> {
           kind: runtime.endpointKind(endpoint.id),
           naming: endpoint.naming
         },
-        tools: runtime.gateway.listTools(runtime.viewFor(endpoint))
+        tools: runtime.gateway.listTools(runtime.viewFor(endpoint), principal)
       })
       return
     }
 
     const endpointOpenApiMatch = /^\/api\/v1\/endpoints\/([^/]+)\/openapi\.json$/.exec(pathname)
     if (method === 'GET' && endpointOpenApiMatch) {
-      const key = requireAuth(ctx, ['invoke', 'read'])
-      if (!key) return
+      const principal = requireAuth(ctx, ['invoke', 'read'])
+      if (!principal) return
       const endpointId = decodePathParam(endpointOpenApiMatch[1], '出口 ID')
-      if (!apiKeyAllowsEndpoint(key, endpointId)) {
-        sendError(send, 403, 'FORBIDDEN', `当前 API Key 无权访问出口 ${endpointId}`)
-        return
-      }
-      const endpoint = runtime.endpointById(endpointId)
-      if (!endpoint) {
-        sendError(send, 404, 'NOT_FOUND', `出口 ${endpointId} 不存在`)
-        return
-      }
-      if (!endpoint.enabled) {
-        sendError(send, 409, 'ENDPOINT_DISABLED', `出口 ${endpointId} 已停用`)
-        return
-      }
-      const tools = runtime.gateway.listTools(runtime.viewFor(endpoint))
+      const access = ensureEndpointAccess(ctx, principal, endpointId)
+      if (!access) return
+      const { endpoint } = access
+      const tools = runtime.gateway.listTools(runtime.viewFor(endpoint), principal)
       send(
         200,
         buildEndpointOpenApiSpec({
@@ -211,25 +217,15 @@ export async function dispatchApiV1(ctx: ApiV1Context): Promise<void> {
 
     const endpointFunctionToolsMatch = /^\/api\/v1\/endpoints\/([^/]+)\/function-tools$/.exec(pathname)
     if (method === 'GET' && endpointFunctionToolsMatch) {
-      const key = requireAuth(ctx, ['invoke', 'read'])
-      if (!key) return
+      const principal = requireAuth(ctx, ['invoke', 'read'])
+      if (!principal) return
       const endpointId = decodePathParam(endpointFunctionToolsMatch[1], '出口 ID')
-      if (!apiKeyAllowsEndpoint(key, endpointId)) {
-        sendError(send, 403, 'FORBIDDEN', `当前 API Key 无权访问出口 ${endpointId}`)
-        return
-      }
-      const endpoint = runtime.endpointById(endpointId)
-      if (!endpoint) {
-        sendError(send, 404, 'NOT_FOUND', `出口 ${endpointId} 不存在`)
-        return
-      }
-      if (!endpoint.enabled) {
-        sendError(send, 409, 'ENDPOINT_DISABLED', `出口 ${endpointId} 已停用`)
-        return
-      }
+      const access = ensureEndpointAccess(ctx, principal, endpointId)
+      if (!access) return
+      const { endpoint } = access
       const rawFormat = (url.searchParams.get('format') ?? 'openai').trim().toLowerCase()
       const format: FunctionToolsFormat = rawFormat === 'anthropic' || rawFormat === 'gemini' ? rawFormat : 'openai'
-      const tools = runtime.gateway.listTools(runtime.viewFor(endpoint))
+      const tools = runtime.gateway.listTools(runtime.viewFor(endpoint), principal)
       send(200, {
         ok: true,
         endpoint: endpoint.id,
@@ -241,23 +237,13 @@ export async function dispatchApiV1(ctx: ApiV1Context): Promise<void> {
 
     const toolCallMatch = /^\/api\/v1\/endpoints\/([^/]+)\/tools\/([^/]+)\/call$/.exec(pathname)
     if (method === 'POST' && toolCallMatch) {
-      const key = requireAuth(ctx, ['invoke'])
-      if (!key) return
+      const principal = requireAuth(ctx, ['invoke'])
+      if (!principal) return
       const endpointId = decodePathParam(toolCallMatch[1], '出口 ID')
       const toolName = decodePathParam(toolCallMatch[2], '工具名')
-      if (!apiKeyAllowsEndpoint(key, endpointId)) {
-        sendError(send, 403, 'FORBIDDEN', `当前 API Key 无权调用出口 ${endpointId}`)
-        return
-      }
-      const endpoint = runtime.endpointById(endpointId)
-      if (!endpoint) {
-        sendError(send, 404, 'NOT_FOUND', `出口 ${endpointId} 不存在`)
-        return
-      }
-      if (!endpoint.enabled) {
-        sendError(send, 409, 'ENDPOINT_DISABLED', `出口 ${endpointId} 已停用`)
-        return
-      }
+      const access = ensureEndpointAccess(ctx, principal, endpointId)
+      if (!access) return
+      const { endpoint } = access
       const contentType = typeof req.headers['content-type'] === 'string' ? req.headers['content-type'] : ''
       let args: Record<string, unknown> | undefined
       if (/^multipart\/form-data/i.test(contentType)) {
@@ -273,7 +259,7 @@ export async function dispatchApiV1(ctx: ApiV1Context): Promise<void> {
       }
       const format = resolveResponseFormat(url, req.headers.accept)
       const started = Date.now()
-      const result = await runtime.gateway.callTool(toolName, args, runtime.viewFor(endpoint))
+      const result = await runtime.gateway.callTool(toolName, args, runtime.viewFor(endpoint), { principal })
       const durationMs = Date.now() - started
 
       if (format === 'binary' && !result.isError) {
@@ -349,9 +335,10 @@ export async function dispatchApiV1(ctx: ApiV1Context): Promise<void> {
 
     // 4. 控制面：MCP 服务查询与管理
     if (method === 'GET' && pathname === '/api/v1/servers') {
-      if (!requireAuth(ctx, ['read'])) return
+      const principal = requireAuth(ctx, ['read'])
+      if (!principal) return
       const states = new Map(runtime.discovery.states().map((state) => [state.id, state]))
-      const catalog = runtime.gateway.listTools()
+      const catalog = runtime.gateway.listTools(undefined, principal)
       send(200, {
         ok: true,
         servers: runtime.registry.list().map((entry) => {
@@ -486,11 +473,121 @@ export async function dispatchApiV1(ctx: ApiV1Context): Promise<void> {
       return
     }
 
+    // 7. 受控临时文件上传与元数据查询
+    if (method === 'POST' && pathname === '/api/v1/files') {
+      const principal = requireAuth(ctx, ['invoke', 'admin'])
+      if (!principal) return
+      if (!runtime.tempFiles.enabled) {
+        sendError(send, 409, 'CONFLICT', '临时文件存储未启用')
+        return
+      }
+      const maxUploadBytes = runtime.tempFiles.config.maxUploadBytes
+      const contentType = typeof req.headers['content-type'] === 'string' ? req.headers['content-type'] : ''
+      try {
+        let data: Buffer
+        let filename: string | undefined
+        let mimeType: string | undefined
+        if (/application\/json/i.test(contentType)) {
+          const jsonLimit = Math.ceil(maxUploadBytes * 1.4) + 64 * 1024
+          const body = await readJsonBody<{
+            filename?: unknown
+            mimeType?: unknown
+            base64?: unknown
+            dataUri?: unknown
+          }>(req, jsonLimit)
+          filename = typeof body.filename === 'string' ? body.filename.trim() : undefined
+          mimeType = typeof body.mimeType === 'string' ? body.mimeType.trim() : undefined
+          if (typeof body.dataUri === 'string' && body.dataUri.startsWith('data:')) {
+            const match = /^data:([^;,]+)?(;base64)?,(.*)$/s.exec(body.dataUri)
+            if (!match) {
+              sendError(send, 400, 'BAD_REQUEST', 'dataUri 格式无效')
+              return
+            }
+            if (!mimeType && match[1]) mimeType = match[1].trim()
+            if (match[2]) {
+              data = Buffer.from(match[3], 'base64')
+            } else {
+              try {
+                data = Buffer.from(decodeURIComponent(match[3]), 'utf8')
+              } catch {
+                sendError(send, 400, 'BAD_REQUEST', 'dataUri 文本编码无效')
+                return
+              }
+            }
+          } else if (typeof body.base64 === 'string' && body.base64.trim()) {
+            data = Buffer.from(body.base64.trim(), 'base64')
+          } else {
+            sendError(send, 400, 'BAD_REQUEST', '请提供 base64 或 dataUri 字段')
+            return
+          }
+        } else {
+          data = await readRawBody(req, maxUploadBytes)
+          const rawHeaderName = req.headers['x-file-name']
+          if (typeof rawHeaderName === 'string' && rawHeaderName.trim()) {
+            try {
+              filename = decodeURIComponent(rawHeaderName.trim())
+            } catch {
+              filename = rawHeaderName.trim()
+            }
+          } else {
+            const qName = url.searchParams.get('filename')
+            if (qName?.trim()) filename = qName.trim()
+          }
+          if (contentType && !/^application\/octet-stream/i.test(contentType)) {
+            mimeType = contentType.split(';')[0].trim()
+          }
+        }
+        const saved = runtime.tempFiles.saveUpload({
+          data,
+          filename,
+          mimeType,
+          source: 'api-v1'
+        })
+        send(201, { ok: true, ...saved })
+      } catch (error) {
+        if (error instanceof TempFileSizeError) {
+          sendError(send, 413, 'PAYLOAD_TOO_LARGE', error.message)
+          return
+        }
+        throw error
+      }
+      return
+    }
+
+    const fileMetaMatch = /^\/api\/v1\/files\/([a-f0-9]{16,32})$/.exec(pathname)
+    if (method === 'GET' && fileMetaMatch) {
+      if (!requireAuth(ctx, ['read', 'invoke'])) return
+      const fileId = fileMetaMatch[1]
+      const entry = runtime.tempFiles.getEntry(fileId)
+      if (!entry) {
+        sendError(send, 404, 'NOT_FOUND', '文件不存在或已过期')
+        return
+      }
+      send(200, {
+        ok: true,
+        fileId: entry.id,
+        bucket: entry.bucket,
+        originalName: entry.originalName,
+        mimeType: entry.mimeType,
+        size: entry.size,
+        downloadUrl: runtime.tempFiles.buildDownloadUrl(entry),
+        createdAt: entry.createdAt,
+        expiresAt: entry.expiresAt
+      })
+      return
+    }
+
     sendError(send, 404, 'NOT_FOUND', '接口不存在')
   } catch (error) {
     if (error instanceof HttpError) {
       const code: ApiV1ErrorCode =
-        error.status === 404 ? 'NOT_FOUND' : error.status === 409 ? 'CONFLICT' : 'BAD_REQUEST'
+        error.status === 404
+          ? 'NOT_FOUND'
+          : error.status === 413
+            ? 'PAYLOAD_TOO_LARGE'
+            : error.status === 409
+              ? 'CONFLICT'
+              : 'BAD_REQUEST'
       sendError(send, error.status, code, error.message)
       return
     }

@@ -27,7 +27,7 @@ export const en: Record<MessageKey, string> = {
   'meta.logs.title': 'Execution Logs',
   'meta.logs.desc': 'Every tool call, policy decision, and latency record',
   'meta.settings.title': 'Connection Settings',
-  'meta.settings.desc': 'Configure local relay, public tunnel, and channel secret',
+  'meta.settings.desc': 'Configure local relay, public tunnel, and relay channel key',
   'meta.system.title': 'System Settings',
   'meta.system.desc': 'Manage theme, language, workspace directories, ports, and timeouts',
 
@@ -134,10 +134,10 @@ export const en: Record<MessageKey, string> = {
   'overview.exposureNoHighRisk': 'No high-risk tools are currently exposed.',
   'overview.rotateKey': 'Rotate Secret',
   'overview.rotateConfirm':
-    'Rotating immediately invalidates the old channel secret and disconnects active clients. Continue?',
+    'Rotating immediately invalidates the old relay channel key and disconnects active clients. Continue?',
   'overview.endpointTitle': 'MCP Endpoints',
   'overview.endpointDesc':
-    'Local URL is always available; once public ingress is enabled, remote clients can connect with the same channel secret.',
+    'Local URL is always available; once public ingress is enabled, remote clients authenticate with an API Key or OAuth 2.1.',
   'overview.localEndpoint': 'Local Relay URL',
   'overview.publicEndpoint': 'Public MCP URL',
   'overview.noPublicEndpoint':
@@ -147,7 +147,8 @@ export const en: Record<MessageKey, string> = {
   'overview.step2Title': '2. Connect Client or Tunnel',
   'overview.step2Desc':
     'Open "Setup Guide" in the top bar for client snippets, or enable a tunnel in "Connection" for remote access.',
-  'overview.channelHint': 'The channel secret is also your access token. Never share it publicly.',
+  'overview.channelHint':
+    'The channel key routes relay traffic to this machine; manage client auth with API Keys or OAuth 2.1.',
   'overview.copyKey': 'Copy Secret',
   'overview.rotate': 'Rotate',
   'overview.recentTitle': 'Recent Activity',
@@ -406,6 +407,28 @@ export const en: Record<MessageKey, string> = {
   'tools.result.err': 'Tool Returned Error',
   'tools.result.nonText': 'Returned {type} content{mime}; console only renders text',
   'tools.result.noContent': 'No content array in result.',
+  'tools.audio.download': 'Download audio',
+  'tools.subtitle.copy': 'Copy subtitles',
+  'tools.subtitle.download': 'Download',
+  'tools.form.requiredGroup': 'Required parameters',
+  'tools.form.optionalGroup': 'Optional / Advanced',
+  'tools.form.addItem': 'Add item',
+  'tools.form.addPair': 'Add key-value pair',
+  'tools.form.keyPlaceholder': 'Key',
+  'tools.form.valuePlaceholder': 'Value',
+  'tools.form.outputSchema': 'Output contract (outputSchema)',
+  'tools.form.fillExample': 'Fill example',
+  'tools.form.reset': 'Reset',
+  'tools.result.tabPreview': 'Preview',
+  'tools.result.tabJson': 'JSON',
+  'tools.result.tabRaw': 'Raw',
+  'tools.table.search': 'Filter rows…',
+  'tools.table.rows': '{count} rows',
+  'tools.table.showMore': 'Show more ({remaining} remaining)',
+  'tools.pdf.preview': 'Preview PDF',
+  'tools.pdf.hide': 'Hide preview',
+  'tools.image.download': 'Download image',
+  'tools.srt.import': 'Import subtitle file',
   'tools.httpTitle': 'Equivalent HTTP Request',
   'tools.selectPrompt': 'Select a tool on the left; ensure the MCP is connected and enabled.',
   'tools.historyTitle': 'Recent Calls',
@@ -458,6 +481,15 @@ export const en: Record<MessageKey, string> = {
 
   'builtin.mcp.search.desc':
     'Multi-engine web search and webpage content extraction with zero-key defaults and automatic fallback',
+  'builtin.mcp.translate.name': 'Translation Tools',
+  'builtin.mcp.translate.desc':
+    'Zero-key multi-engine text and batch translation, language detection, and supported languages with Google/Edge fallback and local cache',
+  'builtin.mcp.tts.name': 'Speech Synthesis Tools',
+  'builtin.mcp.tts.desc':
+    'Zero-key Edge TTS neural voices with filtering, rate/pitch control, single & batch audio synthesis, and bidirectional SRT subtitles',
+  'builtin.mcp.barcode.name': 'Barcode & QR Code Toolkit',
+  'builtin.mcp.barcode.desc':
+    'Offline QR & 13 1D/2D barcode generation, image decoding, Wi-Fi/vCard/TOTP payload builder, batch export, and check-digit validation',
   'builtin.mcp.apple.name': 'Apple Apps Tools',
   'builtin.mcp.apple.desc':
     'Local macOS apps suite (Numbers, Pages, Keynote, Notes, Mail, Calendar, Reminders, Contacts via pure TS + osascript)',
@@ -629,11 +661,11 @@ export const en: Record<MessageKey, string> = {
   'settings.clearIngress': 'Clear Public Ingress',
   'settings.relayUrlLabel': 'Relay URL (local service outbound)',
   'settings.relayUrlHint': 'Defaults to local relay; change only when running relay on another host.',
-  'settings.channelLabel': 'Channel Secret (also access credential)',
+  'settings.channelLabel': 'Relay Channel Key (tunnel routing)',
   'settings.channelRegen': 'Regenerate',
   'settings.channelRotate': 'Rotate Now',
   'settings.channelHint':
-    '8–64 chars (letters, digits, _, -). "Regenerate" updates the form until saved; "Rotate Now" applies immediately.',
+    'Routes relay traffic to this machine (8–64 chars: letters, digits, _, -); client authentication is handled by API Key / OAuth.',
   'settings.autoConnect': 'Auto-connect on startup',
   'settings.autoConnectDesc': 'Connect to relay automatically when local service starts',
   'settings.connect': 'Connect',
@@ -772,7 +804,7 @@ export const en: Record<MessageKey, string> = {
   'toast.relayDisconnected': 'Relay disconnected',
   'toast.relayConnecting': 'Connecting to relay…',
   'toast.actionFailed': 'Operation failed',
-  'toast.channelRotated': 'Channel secret rotated; old URLs are now invalid',
+  'toast.channelRotated': 'Relay channel key rotated; old relay URLs are now invalid',
   'toast.rotateFailed': 'Failed to rotate',
   'toast.localRelayStarted': 'Local relay started',
   'toast.localRelayStopped': 'Local relay stopped',
@@ -906,7 +938,8 @@ export const en: Record<MessageKey, string> = {
   'meta.security.title': 'Security & Approvals',
   'meta.security.desc': 'Handle live approvals, configure policy guard rules, and manage plugins.',
   'meta.connect.title': 'Connect & API',
-  'meta.connect.desc': 'Configure local relay, Cloudflare Tunnel ingress, and external OpenAPI credentials.',
+  'meta.connect.desc':
+    'Configure public relay, unified credentials & auth (API Key / OAuth 2.1), and per-endpoint API exports.',
   'security.tab.policy': 'Policy Rules',
   'security.savePolicy': 'Save policy',
   'system.tab.general': 'General & Desktop',
@@ -981,5 +1014,36 @@ export const en: Record<MessageKey, string> = {
   'settings.api.expiresLabel': 'Expires {time}',
   'settings.oauth.title': 'OAuth 2.1 Authorized Clients',
   'settings.oauth.empty': 'No MCP clients have been authorized via OAuth 2.1 yet',
-  'settings.oauth.revoked': 'OAuth grant revoked'
+  'settings.oauth.revoked': 'OAuth grant revoked',
+  'system.temp.title': 'Temp Files & Artifacts',
+  'system.temp.desc':
+    'Manage the unified temp directory for uploads and generated artifacts, signed downloads, size limits, and scheduled cleanup.',
+  'system.temp.cleanupBtn': 'Clean Up Now',
+  'system.temp.cleanedToast': 'Removed {count} file(s), freed {size}',
+  'system.temp.statUploads': 'Uploads',
+  'system.temp.statArtifacts': 'Artifacts',
+  'system.temp.statTotal': 'Used / Limit',
+  'system.temp.enabledLabel': 'Enable temp file storage',
+  'system.temp.enabledHint':
+    'When disabled, stops generating signed artifact download links and rejects /api/v1/files uploads.',
+  'system.temp.dirLabel': 'Custom temp directory (blank uses ~/.mcp-center/temp)',
+  'system.temp.dirHint': 'Automatically organized into uploads/ and artifacts/ subdirectories.',
+  'system.temp.uploadTtlLabel': 'Upload TTL (minutes, default 60)',
+  'system.temp.artifactTtlLabel': 'Artifact TTL (hours, default 24)',
+  'system.temp.cleanupIntervalLabel': 'Cleanup interval (minutes, default 15)',
+  'system.temp.maxUploadLabel': 'Max upload size (MB, default 20)',
+  'system.temp.maxTotalLabel': 'Max total storage (MB, default 1024)',
+  'system.temp.lastCleanup': 'Last cleanup: {time}',
+  'system.openConnectionSettings': 'Open Connection Settings',
+  'settings.multiNodeTitle': 'Multi-Node & Shared Relay Setup',
+  'settings.multiNodeStep1':
+    'Start the standalone relay on a hub host: docker compose --profile relay up -d (host port 8788 by default; set RELAY_DAEMON_SECRET to protect daemon upgrades).',
+  'settings.multiNodeStep2':
+    'On each mcp-center node, set Relay URL above to the shared relay URL with the matching RELAY_DAEMON_SECRET environment variable.',
+  'settings.multiNodeStep3':
+    "Keep each machine's Relay Channel Key (channel) unique so multiple nodes share one relay without colliding.",
+  'settings.multiNodeStep4':
+    'Route external clients and cross-machine file uploads/downloads via the /c/<channel>/... prefix:',
+  'settings.multiNodeHint':
+    'Example URLs use your active ingress or relay URL. When exposed publicly, enable API Key or OAuth 2.1 in Credentials & Auth.'
 }

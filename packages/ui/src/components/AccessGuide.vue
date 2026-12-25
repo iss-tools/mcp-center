@@ -63,7 +63,7 @@ const endpointSelectOptions = computed<SelectOption[]>(() =>
 
 const current = computed(() => options.value.find((item) => item.id === selected.value))
 const runtime = computed(() => center.status.value ?? undefined)
-const addresses = computed(() => addressesFor(runtime.value, selected.value, current.value?.channel))
+const addresses = computed(() => addressesFor(runtime.value, selected.value))
 const relay = computed(() => relayBase(runtime.value))
 const leg = computed(() => relayState(runtime.value))
 
@@ -113,7 +113,11 @@ const httpConfig = computed(() =>
   JSON.stringify(
     {
       mcpServers: {
-        [key.value]: { type: 'http', url: addresses.value.local }
+        [key.value]: {
+          type: 'http',
+          url: addresses.value.local,
+          headers: { Authorization: 'Bearer <API_KEY>' }
+        }
       }
     },
     null,
@@ -128,6 +132,7 @@ const curl = computed(
     `curl -s -X POST '${addresses.value.local}' \\\n` +
     `  -H 'content-type: application/json' \\\n` +
     `  -H 'accept: application/json, text/event-stream' \\\n` +
+    `  -H 'authorization: Bearer <API_KEY>' \\\n` +
     `  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`
 )
 
@@ -151,6 +156,10 @@ const tabs = computed<{ key: Mode; label: string; hint: string; icon: typeof Mon
         />
         <span class="text-[11px] text-muted-foreground">{{ t('guide.endpointHint') }}</span>
       </div>
+      <p class="mt-2 text-[11px] text-muted-foreground">
+        推荐使用中心出口 <code class="mono rounded bg-background px-1">/mcp/all</code>，并在「连接与 API →
+        凭证与授权」中按凭证配置可访问出口与工具权限。
+      </p>
     </div>
 
     <div class="mt-4 flex gap-1 rounded-lg border p-1">
@@ -307,6 +316,11 @@ const tabs = computed<{ key: Mode; label: string; hint: string; icon: typeof Mon
         <pre
           class="mono mt-2 overflow-x-auto whitespace-pre-wrap break-all rounded bg-secondary/60 p-2.5 text-[11px] leading-relaxed"
           >{{ webUrl }}</pre>
+        <p class="mt-2 text-[10px] text-muted-foreground">
+          中继/公网接入统一复用 API Key 或 OAuth 2.1 鉴权，请在客户端请求头中附带
+          <code class="mono rounded bg-secondary px-1">Authorization: Bearer &lt;API_KEY&gt;</code>
+          或 <code class="mono rounded bg-secondary px-1">X-API-Key</code>。
+        </p>
         <p
           v-if="probeResult"
           class="mt-2 flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px]"

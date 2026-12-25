@@ -179,8 +179,6 @@ export function createControlApi(options: CenterApiOptions = {}): CenterApi {
         method: 'PUT',
         body: JSON.stringify(patch)
       }),
-    rotateEndpointChannel: (id: string) =>
-      request<CenterOkResponse>(endpoints.rotateEndpointChannel(id), { method: 'POST' }),
     removeEndpoint: (id: string) => request<CenterOkResponse>(endpoints.endpointById(id), { method: 'DELETE' }),
     endpointTools: (endpointId: string) =>
       request<EndpointToolsPayload>(`${endpoints.tools}?endpoint=${encodeURIComponent(endpointId)}`),
@@ -216,12 +214,22 @@ export function createControlApi(options: CenterApiOptions = {}): CenterApi {
     removeApiKey: (id: string) =>
       request<{ ok: boolean; key: ApiKeyPublic }>(endpoints.apiKeyById(id), { method: 'DELETE' }),
     listOAuthGrants: () => request<{ grants: OAuthGrantPublic[] }>(endpoints.oauthGrants),
+    updateOAuthGrant: (id, patch) =>
+      request<{ ok: boolean; grant: OAuthGrantPublic }>(endpoints.oauthGrantById(id), {
+        method: 'PUT',
+        body: JSON.stringify(patch)
+      }),
     revokeOAuthGrant: (id: string) => request<CenterOkResponse>(endpoints.oauthGrantById(id), { method: 'DELETE' }),
     listPendingOAuth: () => request<{ pending: PendingOAuthAuthorization[] }>(endpoints.oauthPending),
-    resolvePendingOAuth: (id: string, decision: 'approve' | 'deny') =>
+    resolvePendingOAuth: (id, decision, opts) =>
       request<CenterOkResponse>(endpoints.oauthResolvePending(id), {
         method: 'POST',
-        body: JSON.stringify({ decision })
+        body: JSON.stringify({
+          decision,
+          ...(opts?.endpoints ? { endpoints: opts.endpoints } : {}),
+          ...(opts?.scopes ? { scopes: opts.scopes } : {}),
+          ...(opts?.tools ? { tools: opts.tools } : {})
+        })
       }),
     getOpenApiSpec: <T = Record<string, unknown>>() => request<T>(endpoints.openApiSpec)
   }

@@ -6,14 +6,21 @@ import {
   getRunner,
   readFileAsBase64,
   resolveLocalPath,
+  runMacOsLane,
   withInputFile,
   type MacOsContext
 } from '../runner.js'
+import type {
+  MacOsDocConvertResult,
+  MacOsImageConvertResult,
+  MacOsImageInfoResult,
+  MacOsQuicklookThumbnailResult
+} from '../types.js'
 
 export async function macosImageInfo(
   input: { file?: string; base64?: string; mimeType?: string },
   ctx: MacOsContext = {}
-) {
+): Promise<MacOsImageInfoResult> {
   return withInputFile(
     input,
     ctx,
@@ -50,63 +57,69 @@ export async function macosImageConvert(
     height?: number
     quality?: number
     returnBase64?: boolean
+    returnImage?: boolean
   },
   ctx: MacOsContext = {}
-) {
-  return withInputFile(
-    input,
-    ctx,
-    async (resolved, meta) => {
-      const ext = input.format === 'jpeg' ? 'jpg' : input.format
-      const tempOutput = meta.isTemp && !input.dest
-      const dest = input.dest
-        ? resolveLocalPath(input.dest, { workspace: ctx.workspace, mustExist: false })
-        : tempOutput
-          ? path.join(os.tmpdir(), `mcp-macos-out-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`)
-          : resolved.replace(/\.[^.]+$/, `.${ext}`)
-      fs.mkdirSync(path.dirname(dest), { recursive: true })
+): Promise<MacOsImageConvertResult> {
+  return runMacOsLane('media', () =>
+    withInputFile(
+      input,
+      ctx,
+      async (resolved, meta) => {
+        const ext = input.format === 'jpeg' ? 'jpg' : input.format
+        const tempOutput = meta.isTemp && !input.dest
+        const dest = input.dest
+          ? resolveLocalPath(input.dest, { workspace: ctx.workspace, mustExist: false })
+          : tempOutput
+            ? path.join(os.tmpdir(), `mcp-macos-out-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`)
+            : resolved.replace(/\.[^.]+$/, `.${ext}`)
+        fs.mkdirSync(path.dirname(dest), { recursive: true })
 
-      const args: string[] = ['-s', 'format', input.format]
-      if (typeof input.quality === 'number' && (input.format === 'jpeg' || input.format === 'heic')) {
-        args.push('-s', 'formatOptions', String(Math.min(100, Math.max(1, Math.round(input.quality)))))
-      }
-      if (typeof input.maxDimension === 'number') {
-        args.push('-Z', String(Math.round(input.maxDimension)))
-      } else if (typeof input.width === 'number' && typeof input.height === 'number') {
-        args.push('-z', String(Math.round(input.height)), String(Math.round(input.width)))
-      } else if (typeof input.width === 'number') {
-        args.push('--resampleWidth', String(Math.round(input.width)))
-      } else if (typeof input.height === 'number') {
-        args.push('--resampleHeight', String(Math.round(input.height)))
-      }
-      args.push(resolved, '--out', dest)
-
-      try {
-        await getRunner(ctx).exec('/usr/bin/sips', args, {
-          timeoutMs: ctx.timeoutMs ?? 20_000,
-          label: 'sips convert'
-        })
-        const shouldReturnBase64 = Boolean(input.returnBase64 ?? tempOutput)
-        const base64Payload =
-          shouldReturnBase64 && fs.existsSync(dest) ? readFileAsBase64(dest, extToMimeType(ext)) : undefined
-
-        return {
-          source: meta.isTemp ? 'base64' : resolved,
-          output: tempOutput ? null : dest,
-          format: input.format,
-          ...(base64Payload ?? {})
+        const args: string[] = ['-s', 'format', input.format]
+        if (typeof input.quality === 'number' && (input.format === 'jpeg' || input.format === 'heic')) {
+          args.push('-s', 'formatOptions', String(Math.min(100, Math.max(1, Math.round(input.quality)))))
         }
-      } finally {
-        if (tempOutput) {
-          try {
-            fs.rmSync(dest, { force: true })
-          } catch {
-            // ignore cleanup errors
+        if (typeof input.maxDimension === 'number') {
+          args.push('-Z', String(Math.round(input.maxDimension)))
+        } else if (typeof input.width === 'number' && typeof input.height === 'number') {
+          args.push('-z', String(Math.round(input.height)), String(Math.round(input.width)))
+        } else if (typeof input.width === 'number') {
+          args.push('--resampleWidth', String(Math.round(input.width)))
+        } else if (typeof input.height === 'number') {
+          args.push('--resampleHeight', String(Math.round(input.height)))
+        }
+        args.push(resolved, '--out', dest)
+
+        try {
+          await getRunner(ctx).exec('/usr/bin/sips', args, {
+            timeoutMs: ctx.timeoutMs ?? 20_000,
+            label: 'sips convert'
+          })
+          const shouldReturnBase64 = Boolean(input.returnBase64 ?? (tempOutput && !input.returnImage))
+          const shouldReadBytes = (shouldReturnBase64 || Boolean(input.returnImage)) && fs.existsSync(dest)
+          const imgData = shouldReadBytes ? readFileAsBase64(dest, extToMimeType(ext)) : undefined
+
+          return {
+            source: meta.isTemp ? 'base64' : resolved,
+            output: tempOutput ? null : dest,
+            format: input.format,
+            ...(shouldReturnBase64 && imgData ? imgData : {}),
+            ...(input.returnImage && imgData
+              ? { __mcpImage: { data: imgData.base64, mimeType: imgData.mimeType } }
+              : {})
+          }
+        } finally {
+          if (tempOutput) {
+            try {
+              fs.rmSync(dest, { force: true })
+            } catch {
+              // ignore cleanup errors
+            }
           }
         }
-      }
-    },
-    { defaultExt: 'png' }
+      },
+      { defaultExt: 'png' }
+    )
   )
 }
 
@@ -117,7 +130,7 @@ export async function macosDocConvert(
     dest?: string
   },
   ctx: MacOsContext = {}
-) {
+): Promise<MacOsDocConvertResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   const dest = input.dest
     ? resolveLocalPath(input.dest, { workspace: ctx.workspace, mustExist: false })
@@ -132,20 +145,29 @@ export async function macosDocConvert(
 }
 
 export async function macosQuicklookThumbnail(
-  input: { file: string; outputDir?: string; size?: number },
+  input: { file: string; outputDir?: string; size?: number; returnImage?: boolean },
   ctx: MacOsContext = {}
-) {
-  const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
-  const outDir = input.outputDir
-    ? resolveLocalPath(input.outputDir, { workspace: ctx.workspace, mustExist: false })
-    : path.dirname(resolved)
-  fs.mkdirSync(outDir, { recursive: true })
-  const size = input.size ?? 512
+): Promise<MacOsQuicklookThumbnailResult> {
+  return runMacOsLane('media', async () => {
+    const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
+    const outDir = input.outputDir
+      ? resolveLocalPath(input.outputDir, { workspace: ctx.workspace, mustExist: false })
+      : path.dirname(resolved)
+    fs.mkdirSync(outDir, { recursive: true })
+    const size = input.size ?? 512
 
-  await getRunner(ctx).exec('/usr/bin/qlmanage', ['-t', '-s', String(size), '-o', outDir, resolved], {
-    timeoutMs: ctx.timeoutMs ?? 20_000,
-    label: 'qlmanage'
+    await getRunner(ctx).exec('/usr/bin/qlmanage', ['-t', '-s', String(size), '-o', outDir, resolved], {
+      timeoutMs: ctx.timeoutMs ?? 20_000,
+      label: 'qlmanage'
+    })
+    const expected = path.join(outDir, `${path.basename(resolved)}.png`)
+    const exists = fs.existsSync(expected)
+    const imgData = exists && input.returnImage ? readFileAsBase64(expected, 'image/png') : undefined
+    return {
+      source: resolved,
+      thumbnail: expected,
+      exists,
+      ...(imgData ? { __mcpImage: { data: imgData.base64, mimeType: imgData.mimeType } } : {})
+    }
   })
-  const expected = path.join(outDir, `${path.basename(resolved)}.png`)
-  return { source: resolved, thumbnail: expected, exists: fs.existsSync(expected) }
 }

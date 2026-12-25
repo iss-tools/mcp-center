@@ -1,3 +1,5 @@
+import { createReadStream } from 'node:fs'
+import fs from 'node:fs/promises'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { URL } from 'node:url'
@@ -72,10 +74,11 @@ export function isAllowedOrigin(origin: string | undefined, boundPort: number): 
 export async function startControlServer(
   runtime: CenterRuntime,
   relay: RelayClient,
-  deps: ControlDeps
+  deps: ControlDeps,
+  sharedOAuth?: McpOAuthServer
 ): Promise<ControlServer> {
   const router = createApiRouter()
-  const oauthServer = new McpOAuthServer(runtime)
+  const oauthServer = sharedOAuth ?? new McpOAuthServer(runtime)
   const httpExits = new HttpExits(runtime, oauthServer)
   let actualPort = runtime.config.uiPort
 
@@ -94,6 +97,120 @@ export async function startControlServer(
       res.end(JSON.stringify(data))
     }
 
+    let url: URL
+    try {
+      url = new URL(req.url ?? '/', `http://${req.headers.host ?? `127.0.0.1:${actualPort}`}`)
+    } catch {
+      send(400, { error: '非法的请求地址' })
+      return
+    }
+
+    // 签名临时文件下载端点：提前于 Host/Origin 校验，仅依赖 HMAC 签名与过期时间（支持公网直连、Range、download=1、nosniff 与 SVG/HTML 沙箱 CSP）
+    const signedFileMatch = /^\/files\/([a-f0-9]{16,32})$/.exec(url.pathname)
+    if (signedFileMatch && (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS')) {
+      const fileCors: Record<string, string> = {
+        'access-control-allow-origin': '*',
+        'access-control-allow-methods': 'GET,HEAD,OPTIONS',
+        'access-control-allow-headers': 'range'
+      }
+      const sendFileErr = (status: number, error: string) => {
+        res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', ...fileCors })
+        res.end(JSON.stringify({ error }))
+      }
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, fileCors)
+        res.end()
+        return
+      }
+      if (!runtime.tempFiles.enabled) {
+        sendFileErr(404, '临时文件存储未启用')
+        return
+      }
+      const fileId = signedFileMatch[1]
+      const check = runtime.tempFiles.verifyToken(fileId, url.searchParams.get('exp'), url.searchParams.get('sig'))
+      if (!check.valid) {
+        const status = check.reason === 'expired' ? 410 : 403
+        sendFileErr(status, check.reason === 'expired' ? '下载链接已过期' : '下载签名无效')
+        return
+      }
+      const entry = runtime.tempFiles.getEntry(fileId)
+      if (!entry) {
+        sendFileErr(404, '文件不存在或已过期')
+        return
+      }
+      let totalSize: number
+      try {
+        const stat = await fs.stat(entry.filePath)
+        totalSize = stat.size
+      } catch {
+        sendFileErr(404, '文件不存在或已清理')
+        return
+      }
+      runtime.tempFiles.touch(fileId)
+      const download = url.searchParams.get('download') === '1'
+      const safeName = entry.originalName.replace(/[\r\n"\\]/g, '_')
+      const asciiName = safeName.replace(/[^\x20-\x7e]/g, '_')
+      const baseMime = entry.mimeType.split(';')[0].trim().toLowerCase()
+      const needsSandbox = baseMime === 'image/svg+xml' || baseMime === 'text/html'
+      const baseHeaders: Record<string, string | number> = {
+        ...fileCors,
+        'content-type': entry.mimeType,
+        'x-content-type-options': 'nosniff',
+        'accept-ranges': 'bytes',
+        'cache-control': 'private, max-age=300',
+        ...(needsSandbox ? { 'content-security-policy': "default-src 'none'; sandbox" } : {}),
+        ...(download
+          ? {
+              'content-disposition': `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(safeName)}`
+            }
+          : {})
+      }
+
+      if (req.method === 'HEAD') {
+        res.writeHead(200, { ...baseHeaders, 'content-length': totalSize })
+        res.end()
+        return
+      }
+
+      const streamFile = (opts?: { start?: number; end?: number }) => {
+        const stream = createReadStream(entry.filePath, opts)
+        stream.on('error', () => {
+          if (!res.headersSent) res.writeHead(500)
+          res.end()
+        })
+        res.on('close', () => stream.destroy())
+        stream.pipe(res)
+      }
+
+      const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : ''
+      const rangeMatch = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim())
+      if (rangeMatch && (rangeMatch[1] || rangeMatch[2]) && totalSize > 0) {
+        const isSuffix = !rangeMatch[1] && Boolean(rangeMatch[2])
+        const start = isSuffix ? Math.max(0, totalSize - Number(rangeMatch[2])) : Number(rangeMatch[1])
+        const end = isSuffix
+          ? totalSize - 1
+          : rangeMatch[2]
+            ? Math.min(totalSize - 1, Number(rangeMatch[2]))
+            : totalSize - 1
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= totalSize) {
+          res.writeHead(416, { ...fileCors, 'content-range': `bytes */${totalSize}` })
+          res.end()
+          return
+        }
+        res.writeHead(206, {
+          ...baseHeaders,
+          'content-range': `bytes ${start}-${end}/${totalSize}`,
+          'content-length': end - start + 1
+        })
+        streamFile({ start, end })
+        return
+      }
+
+      res.writeHead(200, { ...baseHeaders, 'content-length': totalSize })
+      streamFile()
+      return
+    }
+
     if (!isAllowedHost(req.headers.host, actualPort)) {
       send(403, { error: '非法的主机头（Host），仅允许本机访问控制服务' })
       return
@@ -107,14 +224,6 @@ export async function startControlServer(
     if (req.method === 'OPTIONS') {
       res.writeHead(204, cors)
       res.end()
-      return
-    }
-
-    let url: URL
-    try {
-      url = new URL(req.url ?? '/', `http://${req.headers.host ?? `127.0.0.1:${actualPort}`}`)
-    } catch {
-      send(400, { error: '非法的请求地址' })
       return
     }
 
@@ -147,7 +256,7 @@ export async function startControlServer(
     }
 
     if (url.pathname === '/api/v1' || url.pathname.startsWith('/api/v1/')) {
-      await dispatchApiV1({ req, res, url, runtime, cors, send })
+      await dispatchApiV1({ req, res, url, runtime, oauth: oauthServer, cors, send })
       return
     }
 

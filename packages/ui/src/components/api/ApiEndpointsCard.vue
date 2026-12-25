@@ -45,8 +45,14 @@ const query = ref('')
 const expanded = ref<Record<string, boolean>>({})
 const spec = ref<OpenApiSpec | null>(null)
 
-const apiOrigin = computed(() => center.state.value?.status.localApi ?? 'http://localhost:8899')
-const openApiUrl = computed(() => `${apiOrigin.value}/api/v1/openapi.json`)
+const apiOrigin = computed(() => (center.state.value?.status.localApi ?? 'http://localhost:8899').replace(/\/+$/, ''))
+const apiBaseUrl = computed(() => `${apiOrigin.value}/api/v1`)
+const openApiUrl = computed(() => `${apiBaseUrl.value}/openapi.json`)
+
+function copyQuickCurl(): void {
+  const authHeader = ['Authorization: Bearer', '<API_KEY>'].join(' ')
+  void center.copyText(`curl -H "${authHeader}" "${apiBaseUrl.value}/endpoints"`, t('common.copiedCommand'))
+}
 
 const methodOrder: Record<string, number> = { GET: 1, POST: 2, PUT: 3, DELETE: 4 }
 
@@ -180,6 +186,28 @@ onMounted(() => {
     </div>
 
     <div class="space-y-4 p-5">
+      <div class="grid gap-3 rounded-lg border bg-secondary/30 p-3 sm:grid-cols-2">
+        <div class="min-w-0">
+          <p class="text-[11px] font-medium text-muted-foreground">{{ t('settings.api.baseUrl') }}</p>
+          <div class="mt-1 flex items-center gap-2">
+            <code class="mono min-w-0 flex-1 truncate text-xs">{{ apiBaseUrl }}</code>
+            <Button variant="outline" size="sm" @click="center.copyText(apiBaseUrl, t('common.copiedAddress'))">
+              <Copy class="h-3 w-3" />
+            </Button>
+          </div>
+        </div>
+        <div class="min-w-0">
+          <p class="text-[11px] font-medium text-muted-foreground">OpenAPI 3.1</p>
+          <div class="mt-1 flex items-center gap-2">
+            <code class="mono min-w-0 flex-1 truncate text-xs">{{ openApiUrl }}</code>
+            <Button variant="outline" size="sm" @click="center.copyText(openApiUrl, t('common.copiedAddress'))">
+              <Copy class="h-3 w-3" />
+            </Button>
+            <Button variant="outline" size="sm" @click="copyQuickCurl">cURL</Button>
+          </div>
+        </div>
+      </div>
+
       <div class="relative">
         <Search
           class="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"

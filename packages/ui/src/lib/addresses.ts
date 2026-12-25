@@ -67,26 +67,9 @@ export function relayHint(status: RuntimeStatus | undefined): string {
   }
 }
 
-export function addressesFor(
-  status: RuntimeStatus | undefined,
-  endpointId: string,
-  endpointChannel?: string
-): EndpointAddresses {
+export function addressesFor(status: RuntimeStatus | undefined, endpointId: string): EndpointAddresses {
   const base = relayBase(status)
-  let relay = ''
-  if (base) {
-    if (endpointChannel) {
-      // 分组有独立凭证时直接用专属 channel，不暴露全局 channel，也不需要 &endpoint=。
-      try {
-        const origin = new URL(base.url).origin
-        relay = `${origin}/mcp?channel=${encodeURIComponent(endpointChannel)}`
-      } catch {
-        relay = `${base.url}&endpoint=${encodeURIComponent(endpointId)}`
-      }
-    } else {
-      relay = `${base.url}&endpoint=${encodeURIComponent(endpointId)}`
-    }
-  }
+  const relay = base ? `${base.url}&endpoint=${encodeURIComponent(endpointId)}` : ''
   // 用服务端报的监听地址，而不是页面 origin：开发态页面在 5173，代理只转 /api 与
   // /ws，/mcp 并没有转发——照原样复制出来的地址是连不上的。
   const local = trimOrigin(status?.localApi || window.location.origin)

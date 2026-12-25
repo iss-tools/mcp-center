@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { isHighRiskTool, matchesToolPattern, type EndpointAuthMode } from '@iss-ai/mcp-center-shared'
+import { isHighRiskTool, matchesToolPattern } from '@iss-ai/mcp-center-shared'
 import { Copy, Pencil, Trash2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Modal } from '@/components/ui/modal'
-import { Select, type SelectOption } from '@/components/ui/select'
 import Switch from '@/components/ui/switch/Switch.vue'
 import { useCenter } from '@/composables/useCenter'
 import { useI18n } from '@/composables/useI18n'
@@ -42,32 +41,6 @@ const relayHintText = computed(() => relayHint(status.value))
 
 const detailTab = ref<'set' | 'tools' | 'resources' | 'prompts'>('set')
 const savingTools = ref(false)
-const savingAuth = ref(false)
-
-const exitAuthOptions = computed<SelectOption<EndpointAuthMode>[]>(() => [
-  { value: 'local-open', label: t('groups.auth.localOpen') },
-  { value: 'required', label: t('groups.auth.required') },
-  { value: 'none', label: t('groups.auth.none') }
-])
-
-const exitAuthMode = computed<EndpointAuthMode>(() => props.detail?.exitAuth?.mode ?? 'local-open')
-const exitAllowOAuth = computed<boolean>(() => props.detail?.exitAuth?.allowOAuth !== false)
-
-async function updateExitAuth(patch: { mode?: EndpointAuthMode; allowOAuth?: boolean }): Promise<void> {
-  if (!props.detail) return
-  savingAuth.value = true
-  try {
-    const next = {
-      mode: patch.mode ?? exitAuthMode.value,
-      allowOAuth: patch.allowOAuth ?? exitAllowOAuth.value
-    }
-    await center.updateServer(props.detail.id, { exitAuth: next } as Partial<ServerEntry>)
-  } catch (cause) {
-    center.showToast(cause instanceof Error ? cause.message : String(cause))
-  } finally {
-    savingAuth.value = false
-  }
-}
 
 watch(
   () => props.open,
@@ -259,30 +232,6 @@ async function copy(value: string, label: string): Promise<void> {
         <p class="text-[11px] text-muted-foreground">
           {{ detailAddresses.relay ? t('mcps.detail.urlHint') : relayHintText }}
         </p>
-      </div>
-
-      <div class="mt-3 rounded-lg border p-3">
-        <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-          <div>
-            <span class="text-[10px] uppercase tracking-wide text-muted-foreground">{{ t('groups.auth.label') }}</span>
-            <Select
-              :model-value="exitAuthMode"
-              :options="exitAuthOptions"
-              :disabled="savingAuth"
-              class="mt-1"
-              @update:model-value="(mode) => mode && updateExitAuth({ mode })"
-            />
-          </div>
-          <label v-if="exitAuthMode !== 'none'" class="flex items-center gap-2 pb-1.5 text-xs">
-            <Switch
-              :model-value="exitAllowOAuth"
-              :disabled="savingAuth"
-              @update:model-value="(allowOAuth: boolean) => updateExitAuth({ allowOAuth })"
-            />
-            <span>{{ t('groups.auth.allowOAuthTitle') }}</span>
-          </label>
-        </div>
-        <p class="mt-1.5 text-[11px] text-muted-foreground">{{ t('groups.auth.allowOAuthDesc') }}</p>
       </div>
 
       <div class="mt-4">

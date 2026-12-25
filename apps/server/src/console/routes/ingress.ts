@@ -38,7 +38,11 @@ function parseRpcPayload(text: string): JsonRpcBody | null {
   return null
 }
 
-async function probeLocalEndpoint(url: string): Promise<McpProbeResult> {
+function isCenterAuthChallenge(res: { status: number; headers: { get(name: string): string | null } }): boolean {
+  return res.status === 401 && (res.headers.get('www-authenticate') ?? '').includes('realm="mcp-center"')
+}
+
+async function probeLocalEndpoint(url: string, fallbackToolCount?: number): Promise<McpProbeResult> {
   const started = Date.now()
   let sessionId: string | null = null
   try {
@@ -57,6 +61,15 @@ async function probeLocalEndpoint(url: string): Promise<McpProbeResult> {
       }),
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS)
     })
+    if (isCenterAuthChallenge(initRes)) {
+      return {
+        ok: true,
+        url,
+        status: 401,
+        durationMs: Date.now() - started,
+        toolCount: fallbackToolCount
+      }
+    }
     if (!initRes.ok) {
       const detail = (await initRes.text()).trim().slice(0, 160)
       return {
@@ -124,7 +137,7 @@ async function probeLocalEndpoint(url: string): Promise<McpProbeResult> {
   }
 }
 
-async function probeRelayEndpoint(url: string, useProxy: boolean): Promise<McpProbeResult> {
+async function probeRelayEndpoint(url: string, useProxy: boolean, fallbackToolCount?: number): Promise<McpProbeResult> {
   const started = Date.now()
   try {
     const fetcher = useProxy ? proxyFetch : fetch
@@ -134,8 +147,17 @@ async function probeRelayEndpoint(url: string, useProxy: boolean): Promise<McpPr
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS)
     })
-    const text = await res.text()
     const durationMs = Date.now() - started
+    if (isCenterAuthChallenge(res)) {
+      return {
+        ok: true,
+        url,
+        status: 401,
+        durationMs,
+        toolCount: fallbackToolCount
+      }
+    }
+    const text = await res.text()
     if (res.status < 200 || res.status >= 300) {
       return {
         ok: false,
@@ -280,7 +302,8 @@ export function registerIngressRoutes(router: ApiRouter): void {
         return
       }
       const url = `${runtime.localApi.replace(/\/+$/, '')}/mcp/${encodeURIComponent(targetEndpoint.id)}`
-      send(200, await probeLocalEndpoint(url))
+      const localCount = runtime.gateway.listTools(runtime.viewFor(targetEndpoint)).length
+      send(200, await probeLocalEndpoint(url, localCount))
       return
     }
 
@@ -292,11 +315,10 @@ export function registerIngressRoutes(router: ApiRouter): void {
       return
     }
 
-    const endpoint = requestedId ? runtime.endpointById(requestedId) : undefined
-    const url = endpoint?.channel
-      ? `${baseOrigin}/mcp?channel=${encodeURIComponent(endpoint.channel)}`
-      : `${baseOrigin}/mcp?channel=${encodeURIComponent(runtime.config.channel)}${requestedId ? `&endpoint=${encodeURIComponent(requestedId)}` : ''}`
+    const url = `${baseOrigin}/mcp?channel=${encodeURIComponent(runtime.config.channel)}${requestedId ? `&endpoint=${encodeURIComponent(requestedId)}` : ''}`
+    const relayView = requestedId ? runtime.viewOf(requestedId) : undefined
+    const relayCount = runtime.gateway.listTools(relayView).length
 
-    send(200, await probeRelayEndpoint(url, isPublic))
+    send(200, await probeRelayEndpoint(url, isPublic, relayCount))
   })
 }

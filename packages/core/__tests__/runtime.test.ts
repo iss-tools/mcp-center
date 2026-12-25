@@ -58,18 +58,6 @@ describe('CenterRuntime 安全与一致性修复', () => {
     expect(runtime.registry.get('all')).toBeUndefined()
   })
 
-  it('updateConfig 校验全局 channel 不与任何分组 channel 冲突', () => {
-    const runtime = createRuntime()
-    const ep = runtime.addEndpoint({
-      id: 'coding',
-      name: '编码',
-      sources: ['center'],
-      transports: ['http'],
-      channel: 'group-secret-1234'
-    })
-    expect(() => runtime.updateConfig({ channel: ep.channel })).toThrow(/重复/)
-  })
-
   it('saveConfig 失败时 addServer / updateServer / removeServer 自动回滚内存中的注册表与配置', () => {
     const runtime = createRuntime()
     const added = runtime.addServer({ id: 'demo', transport: 'stdio', command: 'node' })

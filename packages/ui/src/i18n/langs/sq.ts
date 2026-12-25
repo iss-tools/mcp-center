@@ -399,6 +399,28 @@ export const sq: Record<MessageKey, string> = {
   'tools.result.err': 'Mjeti ktheu gabim',
   'tools.result.nonText': 'U kthye përmbajtje {type}{mime}; konsola shfaq vetëm tekst',
   'tools.result.noContent': 'Nuk ka varg content në rezultat.',
+  'tools.audio.download': 'Shkarko audion',
+  'tools.subtitle.copy': 'Kopjo titrat',
+  'tools.subtitle.download': 'Shkarko',
+  'tools.form.requiredGroup': 'Parametrat e detyrueshëm',
+  'tools.form.optionalGroup': 'Opsionale / Të avancuara',
+  'tools.form.addItem': 'Shto element',
+  'tools.form.addPair': 'Shto çift çelës-vlerë',
+  'tools.form.keyPlaceholder': 'Çelësi',
+  'tools.form.valuePlaceholder': 'Vlera',
+  'tools.form.outputSchema': 'Kontrata e daljes (outputSchema)',
+  'tools.form.fillExample': 'Mbush shembull',
+  'tools.form.reset': 'Rivendos',
+  'tools.result.tabPreview': 'Parapamje',
+  'tools.result.tabJson': 'JSON',
+  'tools.result.tabRaw': 'Bruto',
+  'tools.table.search': 'Filtro rreshtat…',
+  'tools.table.rows': '{count} rreshta',
+  'tools.table.showMore': 'Shfaq më shumë ({remaining} mbetur)',
+  'tools.pdf.preview': 'Parapamje PDF',
+  'tools.pdf.hide': 'Fshih parapamjen',
+  'tools.image.download': 'Shkarko imazhin',
+  'tools.srt.import': 'Importo skedarin e titrave',
   'tools.httpTitle': 'Kërkesa HTTP ekuivalente',
   'tools.selectPrompt': 'Zgjidh një mjet majtas; sigurohu që MCP është i lidhur dhe aktiv.',
   'tools.historyTitle': 'Thirrjet e fundit',
@@ -450,6 +472,15 @@ export const sq: Record<MessageKey, string> = {
   'builtin.mcp.search.name': 'Mjete Kërkimi në Web',
 
   'builtin.mcp.search.desc': 'Kërkim në ueb me shumë motorë dhe nxjerrje përmbajtjeje me kalim automatik',
+  'builtin.mcp.translate.name': 'Mjete Përkthimi',
+  'builtin.mcp.translate.desc':
+    'Përkthim teksti dhe në grup pa çelës API, zbulim gjuhe dhe lista e gjuhëve me kalim automatik Google/Edge dhe cache lokal',
+  'builtin.mcp.tts.name': 'Mjete Sintetizimi Zëri',
+  'builtin.mcp.tts.desc':
+    'Edge TTS pa çelës API: filtrim zërash neuralë, shpejtësi/ton, sintezë e vetme dhe në grup, si dhe titra SRT dypalëshe',
+  'builtin.mcp.barcode.name': 'Vegla për Barkode dhe Kode QR',
+  'builtin.mcp.barcode.desc':
+    'Gjenerim offline i QR dhe 13 barkodeve 1D/2D, dekodim imazhesh, ngarkesa Wi-Fi/vCard/TOTP, gjenerim në grup dhe validim i shifrës së kontrollit',
   'builtin.mcp.apple.name': 'Mjetet e Aplikacioneve Apple',
   'builtin.mcp.apple.desc':
     'Aplikacione lokale macOS (Numbers, Pages, Keynote, Shënime, Mail, Kalendar, Kujtesa, Kontakte)',
@@ -969,5 +1000,35 @@ export const sq: Record<MessageKey, string> = {
   'settings.api.expiresLabel': 'Expires {time}',
   'settings.oauth.title': 'OAuth 2.1 Authorized Clients',
   'settings.oauth.empty': 'No MCP clients have been authorized via OAuth 2.1 yet',
-  'settings.oauth.revoked': 'OAuth grant revoked'
+  'settings.oauth.revoked': 'OAuth grant revoked',
+  'system.temp.title': 'Temp Files & Artifacts',
+  'system.temp.desc':
+    'Manage the unified temp directory for uploads and generated artifacts, signed downloads, size limits, and scheduled cleanup.',
+  'system.temp.cleanupBtn': 'Clean Up Now',
+  'system.temp.cleanedToast': 'Removed {count} file(s), freed {size}',
+  'system.temp.statUploads': 'Uploads',
+  'system.temp.statArtifacts': 'Artifacts',
+  'system.temp.statTotal': 'Used / Limit',
+  'system.temp.enabledLabel': 'Enable temp file storage',
+  'system.temp.enabledHint':
+    'When disabled, stops generating signed artifact download links and rejects /api/v1/files uploads.',
+  'system.temp.dirLabel': 'Custom temp directory (blank uses ~/.mcp-center/temp)',
+  'system.temp.dirHint': 'Automatically organized into uploads/ and artifacts/ subdirectories.',
+  'system.temp.uploadTtlLabel': 'Upload TTL (minutes, default 60)',
+  'system.temp.artifactTtlLabel': 'Artifact TTL (hours, default 24)',
+  'system.temp.cleanupIntervalLabel': 'Cleanup interval (minutes, default 15)',
+  'system.temp.maxUploadLabel': 'Max upload size (MB, default 20)',
+  'system.temp.maxTotalLabel': 'Max total storage (MB, default 1024)',
+  'system.temp.lastCleanup': 'Last cleanup: {time}',
+  'system.openConnectionSettings': 'Hap cilësimet e lidhjes',
+  'settings.multiNodeTitle': 'Konfigurimi i shumë nyjeve dhe relay i përbashkët',
+  'settings.multiNodeStep1':
+    'Nis relay të pavarur: docker compose --profile relay up -d (porta 8788; vendos RELAY_DAEMON_SECRET).',
+  'settings.multiNodeStep2':
+    'Në çdo nyje mcp-center vendos URL-në e relay-t të përbashkët dhe të njëjtin RELAY_DAEMON_SECRET.',
+  'settings.multiNodeStep3': 'Mbaj unike çelësin e kanalit (channel) për çdo makinë për të shmangur përplasjet.',
+  'settings.multiNodeStep4':
+    'Drejto klientët e jashtëm dhe transferimet e skedarëve përmes parashtesës /c/<channel>/...:',
+  'settings.multiNodeHint':
+    'URL-të shembull bazohen te ingress ose relay aktiv. Për qasje publike, aktivizo API Key ose OAuth 2.1.'
 }

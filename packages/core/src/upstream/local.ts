@@ -28,7 +28,10 @@ export class LocalUpstream implements Upstream {
       return {
         name: tool.name,
         description: tool.description,
-        inputSchema: toJsonSchemaCompat(schema) as unknown as Record<string, unknown>
+        inputSchema: toJsonSchemaCompat(schema) as unknown as Record<string, unknown>,
+        ...(tool.outputShape
+          ? { outputSchema: toJsonSchemaCompat(z.object(tool.outputShape)) as unknown as Record<string, unknown> }
+          : {})
       }
     })
   }

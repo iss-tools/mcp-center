@@ -53,6 +53,8 @@ export type {
   ServerToolDetail,
   ServerToolFilter,
   ServerTransport,
+  TempStorageConfig,
+  TempStorageStats,
   ThemeMode,
   ToolCallResponse,
   ToolTranslateInput,

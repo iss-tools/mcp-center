@@ -14,6 +14,8 @@ export interface CatalogTool {
   description: string
   /** 上游声明的 JSON Schema 原样透传，网关不改写。 */
   inputSchema: Record<string, unknown>
+  /** 上游声明的返回值 JSON Schema（MCP 2025-06-18），原样透传。 */
+  outputSchema?: Record<string, unknown>
   /** 上游声明的只读/破坏性提示，原样透传。 */
   annotations?: Record<string, unknown>
   tags?: string[]

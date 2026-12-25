@@ -404,6 +404,28 @@ export const de: Record<MessageKey, string> = {
   'tools.result.err': 'Tool meldete Fehler',
   'tools.result.nonText': 'Inhalt vom Typ {type}{mime} zurückgegeben; Konsole stellt nur Text dar',
   'tools.result.noContent': 'Kein content-Array im Ergebnis.',
+  'tools.audio.download': 'Audio herunterladen',
+  'tools.subtitle.copy': 'Untertitel kopieren',
+  'tools.subtitle.download': 'Herunterladen',
+  'tools.form.requiredGroup': 'Pflichtparameter',
+  'tools.form.optionalGroup': 'Optional / Erweitert',
+  'tools.form.addItem': 'Element hinzufügen',
+  'tools.form.addPair': 'Schlüssel-Wert hinzufügen',
+  'tools.form.keyPlaceholder': 'Schlüssel',
+  'tools.form.valuePlaceholder': 'Wert',
+  'tools.form.outputSchema': 'Ausgabeschema (outputSchema)',
+  'tools.form.fillExample': 'Beispiel füllen',
+  'tools.form.reset': 'Zurücksetzen',
+  'tools.result.tabPreview': 'Vorschau',
+  'tools.result.tabJson': 'JSON',
+  'tools.result.tabRaw': 'Rohdaten',
+  'tools.table.search': 'Zeilen filtern…',
+  'tools.table.rows': '{count} Zeilen',
+  'tools.table.showMore': 'Mehr anzeigen ({remaining} verbleibend)',
+  'tools.pdf.preview': 'PDF-Vorschau',
+  'tools.pdf.hide': 'Vorschau ausblenden',
+  'tools.image.download': 'Bild herunterladen',
+  'tools.srt.import': 'Untertiteldatei importieren',
   'tools.httpTitle': 'Äquivalente HTTP-Anfrage',
   'tools.selectPrompt': 'Links ein Tool wählen; prüfen Sie, dass der MCP verbunden und aktiviert ist.',
   'tools.historyTitle': 'Letzte Aufrufe',
@@ -455,6 +477,15 @@ export const de: Record<MessageKey, string> = {
   'builtin.mcp.search.name': 'Websuche-Werkzeuge',
 
   'builtin.mcp.search.desc': 'Multi-Engine-Websuche und Webseiten-Inhaltsextraktion mit automatischem Fallback',
+  'builtin.mcp.translate.name': 'Übersetzungswerkzeuge',
+  'builtin.mcp.translate.desc':
+    'Text- und Stapelübersetzung ohne API-Key, Spracherkennung und Sprachenliste mit Google/Edge-Fallback und lokalem Cache',
+  'builtin.mcp.tts.name': 'Sprachsynthese-Werkzeuge',
+  'builtin.mcp.tts.desc':
+    'Edge TTS ohne API-Key: Stimmenfilter, Tempo-/Tonhöhensteuerung, Einzel- & Stapelsynthese und bidirektionale SRT-Untertitel',
+  'builtin.mcp.barcode.name': 'Barcode- & QR-Code-Toolkit',
+  'builtin.mcp.barcode.desc':
+    'Offline-QR- und 1D/2D-Barcode-Generierung (13 Formate), Bilderkennung, Wi-Fi/vCard/TOTP-Payloads, Stapelverarbeitung und Prüfziffern',
   'builtin.mcp.apple.name': 'Apple-App-Werkzeuge',
   'builtin.mcp.apple.desc':
     'Lokale macOS-Apps (Numbers, Pages, Keynote, Notizen, Mail, Kalender, Erinnerungen, Kontakte)',
@@ -981,5 +1012,35 @@ export const de: Record<MessageKey, string> = {
   'settings.api.expiresLabel': 'Expires {time}',
   'settings.oauth.title': 'OAuth 2.1 Authorized Clients',
   'settings.oauth.empty': 'No MCP clients have been authorized via OAuth 2.1 yet',
-  'settings.oauth.revoked': 'OAuth grant revoked'
+  'settings.oauth.revoked': 'OAuth grant revoked',
+  'system.temp.title': 'Temp Files & Artifacts',
+  'system.temp.desc':
+    'Manage the unified temp directory for uploads and generated artifacts, signed downloads, size limits, and scheduled cleanup.',
+  'system.temp.cleanupBtn': 'Clean Up Now',
+  'system.temp.cleanedToast': 'Removed {count} file(s), freed {size}',
+  'system.temp.statUploads': 'Uploads',
+  'system.temp.statArtifacts': 'Artifacts',
+  'system.temp.statTotal': 'Used / Limit',
+  'system.temp.enabledLabel': 'Enable temp file storage',
+  'system.temp.enabledHint':
+    'When disabled, stops generating signed artifact download links and rejects /api/v1/files uploads.',
+  'system.temp.dirLabel': 'Custom temp directory (blank uses ~/.mcp-center/temp)',
+  'system.temp.dirHint': 'Automatically organized into uploads/ and artifacts/ subdirectories.',
+  'system.temp.uploadTtlLabel': 'Upload TTL (minutes, default 60)',
+  'system.temp.artifactTtlLabel': 'Artifact TTL (hours, default 24)',
+  'system.temp.cleanupIntervalLabel': 'Cleanup interval (minutes, default 15)',
+  'system.temp.maxUploadLabel': 'Max upload size (MB, default 20)',
+  'system.temp.maxTotalLabel': 'Max total storage (MB, default 1024)',
+  'system.temp.lastCleanup': 'Last cleanup: {time}',
+  'system.openConnectionSettings': 'Zu den Verbindungseinstellungen',
+  'settings.multiNodeTitle': 'Multi-Node- & Shared-Relay-Einrichtung',
+  'settings.multiNodeStep1':
+    'Eigenständiges Relay auf dem Hub starten: docker compose --profile relay up -d (Standardport 8788; RELAY_DAEMON_SECRET setzen).',
+  'settings.multiNodeStep2':
+    'Auf jedem mcp-center-Knoten die obige Relay-URL auf das gemeinsame Relay setzen und dasselbe RELAY_DAEMON_SECRET konfigurieren.',
+  'settings.multiNodeStep3':
+    'Für jede Maschine einen eindeutigen Kanal-Schlüssel (channel) verwenden, damit sich Knoten nicht überschneiden.',
+  'settings.multiNodeStep4': 'Externe Clients und Datei-Uploads/-Downloads über das Präfix /c/<channel>/... routen:',
+  'settings.multiNodeHint':
+    'Beispiel-URLs basieren auf Ihrem aktuellen Ingress oder Relay. Bei öffentlichem Zugriff API Key oder OAuth 2.1 aktivieren.'
 }

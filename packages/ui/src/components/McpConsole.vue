@@ -99,7 +99,7 @@ function navigate(tab: string, subTab?: string): void {
     capabilitiesSubTab.value = subTab
   } else if (target === 'security' && (subTab === 'approvals' || subTab === 'policy' || subTab === 'plugins')) {
     securitySubTab.value = subTab
-  } else if (target === 'connect' && (subTab === 'ingress' || subTab === 'api')) {
+  } else if (target === 'connect' && (subTab === 'ingress' || subTab === 'auth' || subTab === 'api')) {
     connectSubTab.value = subTab
   } else if (target === 'system' && (subTab === 'general' || subTab === 'workspace' || subTab === 'network')) {
     systemSubTab.value = subTab
@@ -381,7 +381,7 @@ onUnmounted(() => {
           <SecurityView v-else-if="active === 'security'" v-model:sub-tab="securitySubTab" @navigate="navigate" />
           <LogsView v-else-if="active === 'logs'" />
           <ConnectView v-else-if="active === 'connect'" v-model:sub-tab="connectSubTab" />
-          <SystemSettingsView v-else-if="active === 'system'" v-model:sub-tab="systemSubTab" />
+          <SystemSettingsView v-else-if="active === 'system'" v-model:sub-tab="systemSubTab" @navigate="navigate" />
         </div>
       </main>
     </div>

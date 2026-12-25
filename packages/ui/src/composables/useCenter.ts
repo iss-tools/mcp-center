@@ -532,13 +532,6 @@ export function createCenterClient(options: CenterClientOptions = {}) {
     await refresh(true)
   }
 
-  async function rotateEndpointChannel(id: string): Promise<void> {
-    const { t } = useI18n()
-    await api.rotateEndpointChannel(id)
-    await refresh(true)
-    showToast(t('toast.endpointChannelRotated', { id }))
-  }
-
   async function removeEndpoint(id: string): Promise<void> {
     const { t } = useI18n()
     await api.removeEndpoint(id)
@@ -655,7 +648,6 @@ export function createCenterClient(options: CenterClientOptions = {}) {
     refreshServer,
     addEndpoint,
     updateEndpoint,
-    rotateEndpointChannel,
     removeEndpoint,
     endpointTools,
     callTool,

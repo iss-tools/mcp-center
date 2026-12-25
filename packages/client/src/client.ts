@@ -55,7 +55,6 @@ export interface McpCenterClient {
   readonly endpointsApi: {
     add: CenterApi['addEndpoint']
     update: CenterApi['updateEndpoint']
-    rotateChannel: CenterApi['rotateEndpointChannel']
     remove: CenterApi['removeEndpoint']
   }
   readonly tools: {
@@ -138,7 +137,6 @@ export function createMcpCenterClient(options: McpCenterClientOptions = {}): Mcp
     endpointsApi: {
       add: api.addEndpoint,
       update: api.updateEndpoint,
-      rotateChannel: api.rotateEndpointChannel,
       remove: api.removeEndpoint
     },
     tools: {

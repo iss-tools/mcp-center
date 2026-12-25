@@ -175,6 +175,49 @@ export function escapeJxa(str: string): string {
     .replace(/\u2029/g, '\\u2029')
 }
 
+export type MacOsLane = 'vision' | 'system-events' | 'media'
+
+const laneQueues = new Map<MacOsLane, Promise<void>>()
+
+export async function runMacOsLane<T>(lane: MacOsLane, fn: () => Promise<T>): Promise<T> {
+  const prev = laneQueues.get(lane) ?? Promise.resolve()
+  let release!: () => void
+  const next = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const tail = prev.then(() => next)
+  laneQueues.set(lane, tail)
+  await prev
+  try {
+    return await fn()
+  } finally {
+    release()
+    if (laneQueues.get(lane) === tail) {
+      laneQueues.delete(lane)
+    }
+  }
+}
+
+function resolveRealPath(target: string): string {
+  try {
+    return fs.realpathSync(target)
+  } catch {
+    const missing: string[] = []
+    let cur = target
+    while (true) {
+      const parent = path.dirname(cur)
+      if (parent === cur) return target
+      missing.unshift(path.basename(cur))
+      cur = parent
+      try {
+        return path.join(fs.realpathSync(cur), ...missing)
+      } catch {
+        // continue walking up to the nearest existing ancestor
+      }
+    }
+  }
+}
+
 export function resolveLocalPath(rawPath: string, opts: { workspace?: string; mustExist?: boolean } = {}): string {
   const trimmed = rawPath.trim()
   if (!trimmed) throw new Error('路径不能为空')
@@ -187,18 +230,19 @@ export function resolveLocalPath(rawPath: string, opts: { workspace?: string; mu
     ? path.resolve(expanded)
     : path.resolve(opts.workspace ?? os.homedir(), expanded)
 
-  const home = path.resolve(os.homedir())
-  const tmp = path.resolve(os.tmpdir())
-  const ws = opts.workspace ? path.resolve(opts.workspace) : undefined
+  const home = resolveRealPath(path.resolve(os.homedir()))
+  const tmp = resolveRealPath(path.resolve(os.tmpdir()))
+  const ws = opts.workspace ? resolveRealPath(path.resolve(opts.workspace)) : undefined
   const allowedRoots = [home, tmp, ...(ws ? [ws] : [])]
-  const inAllowed = allowedRoots.some((root) => resolved === root || resolved.startsWith(`${root}${path.sep}`))
+  const realTarget = resolveRealPath(resolved)
+  const inAllowed = allowedRoots.some((root) => realTarget === root || realTarget.startsWith(`${root}${path.sep}`))
   if (!inAllowed) {
     throw new Error(`路径不在允许目录（用户主目录 / 临时目录 / 工作区）内：${resolved}`)
   }
-  if (opts.mustExist !== false && !fs.existsSync(resolved)) {
+  if (opts.mustExist !== false && !fs.existsSync(realTarget)) {
     throw new Error(`文件或目录不存在：${resolved}`)
   }
-  return resolved
+  return realTarget
 }
 
 export interface InputFileSpec {

@@ -51,6 +51,7 @@ export interface OAuthGrantPublic {
   clientName: string
   endpoints?: string[]
   scopes: ApiKeyScope[]
+  tools?: ServerToolFilter
   createdAt: string
   expiresAt?: string
   lastUsedAt?: string

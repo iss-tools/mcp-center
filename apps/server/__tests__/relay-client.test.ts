@@ -65,7 +65,8 @@ function createMockRuntime(port: number, callTool: (name: string, args: Record<s
       workspace: '/tmp/ws',
       relayUrl: `http://127.0.0.1:${port}`,
       channel: 'chan-test-123456',
-      relayTimeoutMs: 30_000
+      relayTimeoutMs: 30_000,
+      defaultExitAuth: { mode: 'local-open', allowOAuth: true }
     },
     relayWsUrl: `ws://127.0.0.1:${port}/ws?channel=chan-test-123456`,
     mcpUrl: `http://127.0.0.1:${port}/mcp?channel=chan-test-123456`,
@@ -73,8 +74,11 @@ function createMockRuntime(port: number, callTool: (name: string, args: Record<s
     setRelayStatus: vi.fn((patch: Partial<typeof relayStatus>) => {
       Object.assign(relayStatus, patch)
     }),
+    verifyApiKey: vi.fn((token: string) =>
+      token === 'mc_test_key' ? { id: 'k1', name: 'Test Key', scopes: ['read', 'invoke'] } : null
+    ),
+    clearSessionTrustedRoots: vi.fn(),
     onEvent: vi.fn(() => () => undefined),
-    endpointAliases: vi.fn(() => ({})),
     viewOf: vi.fn(() => undefined),
     gateway: {
       listTools: vi.fn(() => []),
@@ -132,11 +136,12 @@ describe('RelayClient', () => {
       })
     })
 
-    // 两个不同客户端同时发来 id 都为 1 的请求
+    // 两个不同客户端同时发来 id 都为 1 的请求（携带有效 API Key）
     serverWs.send(
       JSON.stringify({
         type: 'request',
         rid: 'rid-first',
+        headers: { authorization: 'Bearer mc_test_key' },
         payload: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'echo', arguments: { tag: 'first' } } }
       })
     )
@@ -144,6 +149,7 @@ describe('RelayClient', () => {
       JSON.stringify({
         type: 'request',
         rid: 'rid-second',
+        headers: { 'x-api-key': 'mc_test_key' },
         payload: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'echo', arguments: { tag: 'second' } } }
       })
     )

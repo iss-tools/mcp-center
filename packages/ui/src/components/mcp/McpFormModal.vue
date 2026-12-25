@@ -46,7 +46,6 @@ interface EditableImportRow extends ImportedMcp {
 }
 
 type AuthType = 'none' | 'bearer' | 'api-key' | 'basic' | 'oauth'
-type ExitAuthMode = 'local-open' | 'required' | 'none'
 
 interface ManualDraft {
   id: string
@@ -69,8 +68,6 @@ interface ManualDraft {
   authOAuthClientId: string
   authOAuthClientSecret: string
   authOAuthScopes: string
-  exitAuthMode: ExitAuthMode
-  exitAllowOAuth: boolean
   timeoutSec: string
   enabled: boolean
 }
@@ -109,8 +106,6 @@ const emptyManual = (): ManualDraft => ({
   authOAuthClientId: '',
   authOAuthClientSecret: '',
   authOAuthScopes: '',
-  exitAuthMode: 'local-open',
-  exitAllowOAuth: true,
   timeoutSec: '',
   enabled: true
 })
@@ -146,12 +141,6 @@ const authTypeOptions = computed<SelectOption<AuthType>[]>(() => [
 const apiKeyInOptions = computed<SelectOption<'header' | 'query'>[]>(() => [
   { value: 'header', label: 'Header' },
   { value: 'query', label: 'Query' }
-])
-
-const exitAuthOptions = computed<SelectOption<ExitAuthMode>[]>(() => [
-  { value: 'local-open', label: t('groups.auth.localOpen') },
-  { value: 'required', label: t('groups.auth.required') },
-  { value: 'none', label: t('groups.auth.none') }
 ])
 
 watch(parsed, (result) => {
@@ -193,8 +182,6 @@ watch(
         authOAuthClientId: auth?.type === 'oauth' ? (auth.clientId ?? '') : '',
         authOAuthClientSecret: auth?.type === 'oauth' ? (auth.clientSecret ?? '') : '',
         authOAuthScopes: auth?.type === 'oauth' ? (auth.scopes ?? []).join(' ') : '',
-        exitAuthMode: entry.exitAuth?.mode ?? 'local-open',
-        exitAllowOAuth: entry.exitAuth?.allowOAuth !== false,
         timeoutSec: entry.timeoutMs !== undefined ? String(Math.round(entry.timeoutMs / 1000)) : '',
         enabled: isServerActive(entry)
       })
@@ -331,8 +318,7 @@ async function submitManual(): Promise<void> {
     name: manual.name.trim() || manual.id.trim(),
     description: manual.description.trim(),
     enabled: manual.enabled,
-    expose: manual.enabled,
-    exitAuth: { mode: manual.exitAuthMode, allowOAuth: manual.exitAllowOAuth }
+    expose: manual.enabled
   }
   const timeoutText = String(manual.timeoutSec ?? '').trim()
   if (timeoutText) {
@@ -686,20 +672,6 @@ async function submitManual(): Promise<void> {
             json-placeholder='{"X-Custom-Header":"…"}'
           />
         </template>
-
-        <div class="rounded-lg border px-4 py-3 sm:col-span-2">
-          <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-            <div>
-              <span class="text-xs font-medium text-muted-foreground">{{ t('groups.auth.label') }}</span>
-              <Select v-model="manual.exitAuthMode" :options="exitAuthOptions" class="mt-1.5" />
-            </div>
-            <label v-if="manual.exitAuthMode !== 'none'" class="flex items-center gap-2 pb-1.5 text-xs">
-              <Switch v-model="manual.exitAllowOAuth" />
-              <span>{{ t('groups.auth.allowOAuthTitle') }}</span>
-            </label>
-          </div>
-          <p class="mt-1.5 text-[11px] text-muted-foreground">{{ t('groups.auth.allowOAuthDesc') }}</p>
-        </div>
 
         <div class="flex items-center justify-between rounded-lg border px-4 py-2.5 sm:col-span-2">
           <div>

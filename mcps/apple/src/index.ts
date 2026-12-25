@@ -1,4 +1,5 @@
 export * from './runner.js'
+export * from './types.js'
 export * from './modules/numbers.js'
 export * from './modules/pages.js'
 export * from './modules/keynote.js'

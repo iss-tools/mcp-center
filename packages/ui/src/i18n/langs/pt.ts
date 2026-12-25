@@ -400,6 +400,28 @@ export const pt: Record<MessageKey, string> = {
   'tools.result.err': 'A ferramenta devolveu erro',
   'tools.result.nonText': 'Devolveu conteúdo {type}{mime}; a consola apresenta apenas texto',
   'tools.result.noContent': 'Sem array content no resultado.',
+  'tools.audio.download': 'Baixar áudio',
+  'tools.subtitle.copy': 'Copiar legendas',
+  'tools.subtitle.download': 'Baixar',
+  'tools.form.requiredGroup': 'Parâmetros obrigatórios',
+  'tools.form.optionalGroup': 'Opcional / Avançado',
+  'tools.form.addItem': 'Adicionar item',
+  'tools.form.addPair': 'Adicionar par chave-valor',
+  'tools.form.keyPlaceholder': 'Chave',
+  'tools.form.valuePlaceholder': 'Valor',
+  'tools.form.outputSchema': 'Contrato de saída (outputSchema)',
+  'tools.form.fillExample': 'Preencher exemplo',
+  'tools.form.reset': 'Redefinir',
+  'tools.result.tabPreview': 'Visualizar',
+  'tools.result.tabJson': 'JSON',
+  'tools.result.tabRaw': 'Bruto',
+  'tools.table.search': 'Filtrar linhas…',
+  'tools.table.rows': '{count} linhas',
+  'tools.table.showMore': 'Mostrar mais ({remaining} restantes)',
+  'tools.pdf.preview': 'Visualizar PDF',
+  'tools.pdf.hide': 'Ocultar visualização',
+  'tools.image.download': 'Baixar imagem',
+  'tools.srt.import': 'Importar arquivo de legendas',
   'tools.httpTitle': 'Pedido HTTP Equivalente',
   'tools.selectPrompt': 'Selecione uma ferramenta à esquerda; confirme que o MCP está ligado e ativo.',
   'tools.historyTitle': 'Chamadas Recentes',
@@ -452,6 +474,15 @@ export const pt: Record<MessageKey, string> = {
   'builtin.mcp.search.name': 'Ferramentas de Busca Web',
 
   'builtin.mcp.search.desc': 'Busca web multimotor e extração de conteúdo com fallback automático',
+  'builtin.mcp.translate.name': 'Ferramentas de Tradução',
+  'builtin.mcp.translate.desc':
+    'Tradução de texto e em lote sem chave de API, detecção de idioma e lista de idiomas com fallback Google/Edge e cache local',
+  'builtin.mcp.tts.name': 'Ferramentas de Síntese de Voz',
+  'builtin.mcp.tts.desc':
+    'Edge TTS sem chave de API: filtro de vozes neurais, controle de velocidade/tom, síntese única e em lote e legendas SRT bidirecionais',
+  'builtin.mcp.barcode.name': 'Ferramentas de Código de Barras e QR',
+  'builtin.mcp.barcode.desc':
+    'Geração offline de QR e 13 códigos 1D/2D, leitura de imagens, payloads Wi-Fi/vCard/TOTP, geração em lote e validação de dígito verificador',
   'builtin.mcp.apple.name': 'Ferramentas Apps Apple',
   'builtin.mcp.apple.desc':
     'Apps locais do macOS (Numbers, Pages, Keynote, Notas, Mail, Calendário, Lembretes, Contatos)',
@@ -974,5 +1005,36 @@ export const pt: Record<MessageKey, string> = {
   'settings.api.expiresLabel': 'Expires {time}',
   'settings.oauth.title': 'OAuth 2.1 Authorized Clients',
   'settings.oauth.empty': 'No MCP clients have been authorized via OAuth 2.1 yet',
-  'settings.oauth.revoked': 'OAuth grant revoked'
+  'settings.oauth.revoked': 'OAuth grant revoked',
+  'system.temp.title': 'Temp Files & Artifacts',
+  'system.temp.desc':
+    'Manage the unified temp directory for uploads and generated artifacts, signed downloads, size limits, and scheduled cleanup.',
+  'system.temp.cleanupBtn': 'Clean Up Now',
+  'system.temp.cleanedToast': 'Removed {count} file(s), freed {size}',
+  'system.temp.statUploads': 'Uploads',
+  'system.temp.statArtifacts': 'Artifacts',
+  'system.temp.statTotal': 'Used / Limit',
+  'system.temp.enabledLabel': 'Enable temp file storage',
+  'system.temp.enabledHint':
+    'When disabled, stops generating signed artifact download links and rejects /api/v1/files uploads.',
+  'system.temp.dirLabel': 'Custom temp directory (blank uses ~/.mcp-center/temp)',
+  'system.temp.dirHint': 'Automatically organized into uploads/ and artifacts/ subdirectories.',
+  'system.temp.uploadTtlLabel': 'Upload TTL (minutes, default 60)',
+  'system.temp.artifactTtlLabel': 'Artifact TTL (hours, default 24)',
+  'system.temp.cleanupIntervalLabel': 'Cleanup interval (minutes, default 15)',
+  'system.temp.maxUploadLabel': 'Max upload size (MB, default 20)',
+  'system.temp.maxTotalLabel': 'Max total storage (MB, default 1024)',
+  'system.temp.lastCleanup': 'Last cleanup: {time}',
+  'system.openConnectionSettings': 'Abrir configurações de ligação',
+  'settings.multiNodeTitle': 'Configuração multi-nó e relay partilhado',
+  'settings.multiNodeStep1':
+    'Inicie o relay autónomo: docker compose --profile relay up -d (porta 8788 por predefinição; defina RELAY_DAEMON_SECRET).',
+  'settings.multiNodeStep2':
+    'Em cada nó mcp-center, aponte o URL do Relay acima para o relay partilhado com o mesmo RELAY_DAEMON_SECRET.',
+  'settings.multiNodeStep3':
+    'Mantenha a chave de canal (channel) única em cada máquina para partilhar o relay sem conflitos.',
+  'settings.multiNodeStep4':
+    'Encaminhe clientes externos e uploads/downloads de ficheiros através do prefixo /c/<channel>/...:',
+  'settings.multiNodeHint':
+    'Os URLs de exemplo usam o seu ingress ou relay ativo. Em exposição pública, ative API Key ou OAuth 2.1.'
 }

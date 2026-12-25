@@ -10,7 +10,8 @@ export interface ToolRegistrar {
     description: string,
     shape: z.ZodRawShape,
     operation: Operation,
-    handler: (args: Record<string, any>) => Promise<CallToolResult>
+    handler: (args: Record<string, any>) => Promise<CallToolResult>,
+    outputShape?: z.ZodRawShape
   ): void
   tools(): McpTool[]
   names(): string[]
@@ -23,11 +24,12 @@ export interface ToolRegistrar {
 export function createToolRegistrar(deps: McpDeps): ToolRegistrar {
   const items: McpTool[] = []
 
-  const register: ToolRegistrar['register'] = (name, description, shape, operation, handler) => {
+  const register: ToolRegistrar['register'] = (name, description, shape, operation, handler, outputShape) => {
     items.push({
       name,
       description,
       shape,
+      ...(outputShape ? { outputShape } : {}),
       operation,
       async handler(args) {
         const started = Date.now()

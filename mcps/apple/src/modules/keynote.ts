@@ -10,8 +10,23 @@ import {
   statSpotlightPaths,
   type AppleContext
 } from '../runner.js'
+import type {
+  AppleFileSearchResult,
+  KeynoteAddSlideResult,
+  KeynoteCreateResult,
+  KeynoteEditSlideResult,
+  KeynoteExportResult,
+  KeynoteInfoResult,
+  KeynoteListThemesResult,
+  KeynoteReadResult,
+  KeynoteRemoveSlideResult,
+  KeynoteReorderSlidesResult
+} from '../types.js'
 
-export async function keynoteSearch(input: { query: string; limit?: number }, ctx: AppleContext = {}) {
+export async function keynoteSearch(
+  input: { query: string; limit?: number },
+  ctx: AppleContext = {}
+): Promise<AppleFileSearchResult> {
   const sanitized = sanitizeMdfindQuery(input.query)
   const limit = input.limit ?? 20
   const paths = await runInLane(OPERATION_PROFILES.spotlight, () =>
@@ -23,7 +38,7 @@ export async function keynoteSearch(input: { query: string; limit?: number }, ct
   return { count: Math.min(paths.length, limit), files: statSpotlightPaths(paths, limit) }
 }
 
-export async function keynoteInfo(input: { file: string }, ctx: AppleContext = {}) {
+export async function keynoteInfo(input: { file: string }, ctx: AppleContext = {}): Promise<KeynoteInfoResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   const script = `
 tell application "Keynote"
@@ -47,7 +62,10 @@ end tell`
   }
 }
 
-export async function keynoteRead(input: { file: string; slideIndex?: number }, ctx: AppleContext = {}) {
+export async function keynoteRead(
+  input: { file: string; slideIndex?: number },
+  ctx: AppleContext = {}
+): Promise<KeynoteReadResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   const slideScript = input.slideIndex
     ? `set slideList to {slide ${input.slideIndex} of doc}`
@@ -106,7 +124,10 @@ end tell`
   return { path: resolved, slides }
 }
 
-export async function keynoteCreate(input: { file: string; theme?: string }, ctx: AppleContext = {}) {
+export async function keynoteCreate(
+  input: { file: string; theme?: string },
+  ctx: AppleContext = {}
+): Promise<KeynoteCreateResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: false })
   const themeClause = input.theme
     ? `set doc to make new document with properties {document theme:theme "${escapeAppleScript(input.theme)}"}`
@@ -128,7 +149,7 @@ end tell`
 export async function keynoteAddSlide(
   input: { file: string; layout?: string; title?: string; body?: string; notes?: string; position?: number },
   ctx: AppleContext = {}
-) {
+): Promise<KeynoteAddSlideResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   const makeClause = input.position
     ? `set newSlide to make new slide at after slide ${input.position} of doc`
@@ -166,7 +187,7 @@ end tell`
 export async function keynoteEditSlide(
   input: { file: string; slideIndex: number; title?: string; body?: string; notes?: string },
   ctx: AppleContext = {}
-) {
+): Promise<KeynoteEditSlideResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   const titleClause =
     input.title !== undefined
@@ -195,7 +216,10 @@ end tell`
   return { path: resolved, slideIndex: input.slideIndex, edited: true }
 }
 
-export async function keynoteRemoveSlide(input: { file: string; slideIndex: number }, ctx: AppleContext = {}) {
+export async function keynoteRemoveSlide(
+  input: { file: string; slideIndex: number },
+  ctx: AppleContext = {}
+): Promise<KeynoteRemoveSlideResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   const script = `
 tell application "Keynote"
@@ -212,7 +236,10 @@ end tell`
   return { path: resolved, remainingSlides: Number.parseInt(raw.trim(), 10) || 0 }
 }
 
-export async function keynoteReorderSlides(input: { file: string; from: number; to: number }, ctx: AppleContext = {}) {
+export async function keynoteReorderSlides(
+  input: { file: string; from: number; to: number },
+  ctx: AppleContext = {}
+): Promise<KeynoteReorderSlidesResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   const moveClause =
     input.to < input.from
@@ -232,7 +259,10 @@ end tell`
   return { path: resolved, movedFrom: input.from, movedTo: input.to }
 }
 
-export async function keynoteListThemes(_input: Record<string, never>, ctx: AppleContext = {}) {
+export async function keynoteListThemes(
+  _input: Record<string, never>,
+  ctx: AppleContext = {}
+): Promise<KeynoteListThemesResult> {
   const script = `
 tell application "Keynote"
   set themeNames to name of every theme
@@ -255,7 +285,7 @@ end tell`
 export async function keynoteExport(
   input: { file: string; format: 'pdf' | 'pptx' | 'png' | 'jpeg'; dest?: string; slideIndex?: number },
   ctx: AppleContext = {}
-) {
+): Promise<KeynoteExportResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   const isImage = input.format === 'png' || input.format === 'jpeg'
   if (isImage && !input.slideIndex) {

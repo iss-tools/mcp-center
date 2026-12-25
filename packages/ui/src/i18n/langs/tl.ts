@@ -409,6 +409,28 @@ export const tl: Record<MessageKey, string> = {
   'tools.result.err': 'Nagbalik ng Error ang Tool',
   'tools.result.nonText': 'Nagbalik ng nilalamang {type}{mime}; teksto lamang ang ipinapakita ng console',
   'tools.result.noContent': 'Walang content array sa resulta.',
+  'tools.audio.download': 'I-download ang audio',
+  'tools.subtitle.copy': 'Kopyahin ang subtitle',
+  'tools.subtitle.download': 'I-download',
+  'tools.form.requiredGroup': 'Kinakailangang mga parameter',
+  'tools.form.optionalGroup': 'Opsyonal / Advanced',
+  'tools.form.addItem': 'Magdagdag ng item',
+  'tools.form.addPair': 'Magdagdag ng pares na susi-halaga',
+  'tools.form.keyPlaceholder': 'Susi',
+  'tools.form.valuePlaceholder': 'Halaga',
+  'tools.form.outputSchema': 'Kontrata ng output (outputSchema)',
+  'tools.form.fillExample': 'Punan ng halimbawa',
+  'tools.form.reset': 'I-reset',
+  'tools.result.tabPreview': 'Preview',
+  'tools.result.tabJson': 'JSON',
+  'tools.result.tabRaw': 'Raw',
+  'tools.table.search': 'Salain ang mga hilera…',
+  'tools.table.rows': '{count} hilera',
+  'tools.table.showMore': 'Ipakita pa ({remaining} natitira)',
+  'tools.pdf.preview': 'I-preview ang PDF',
+  'tools.pdf.hide': 'Itago ang preview',
+  'tools.image.download': 'I-download ang larawan',
+  'tools.srt.import': 'Mag-import ng subtitle file',
   'tools.httpTitle': 'Katumbas na HTTP Request',
   'tools.selectPrompt': 'Pumili ng tool sa kaliwa; tiyaking nakakonekta at naka-enable ang MCP.',
   'tools.historyTitle': 'Mga Kamakailang Tawag',
@@ -461,6 +483,15 @@ export const tl: Record<MessageKey, string> = {
 
   'builtin.mcp.search.desc':
     'Multi-engine na paghahanap sa web at pagkuha ng nilalaman ng webpage na may awtomatikong fallback',
+  'builtin.mcp.translate.name': 'Mga Tool sa Pagsasalin',
+  'builtin.mcp.translate.desc':
+    'Pagsasalin ng teksto at batch nang walang API key, pagtukoy ng wika, at listahan ng wika na may Google/Edge fallback at lokal na cache',
+  'builtin.mcp.tts.name': 'Mga Tool sa Speech Synthesis',
+  'builtin.mcp.tts.desc':
+    'Edge TTS nang walang API key: filter ng neural voices, kontrol ng bilis/pitch, single at batch audio synthesis, at bidirectional SRT subtitles',
+  'builtin.mcp.barcode.name': 'Mga Tool ng Barcode at QR Code',
+  'builtin.mcp.barcode.desc':
+    'Offline na paggawa ng QR at 13 1D/2D barcode, pag-decode ng larawan, Wi-Fi/vCard/TOTP payload, batch generation, at check-digit validation',
   'builtin.mcp.apple.name': 'Mga Tool ng Apple Apps',
   'builtin.mcp.apple.desc':
     'Mga lokal na macOS app (Numbers, Pages, Keynote, Notes, Mail, Calendar, Reminders, Contacts)',
@@ -995,5 +1026,35 @@ export const tl: Record<MessageKey, string> = {
   'settings.api.expiresLabel': 'Expires {time}',
   'settings.oauth.title': 'OAuth 2.1 Authorized Clients',
   'settings.oauth.empty': 'No MCP clients have been authorized via OAuth 2.1 yet',
-  'settings.oauth.revoked': 'OAuth grant revoked'
+  'settings.oauth.revoked': 'OAuth grant revoked',
+  'system.temp.title': 'Temp Files & Artifacts',
+  'system.temp.desc':
+    'Manage the unified temp directory for uploads and generated artifacts, signed downloads, size limits, and scheduled cleanup.',
+  'system.temp.cleanupBtn': 'Clean Up Now',
+  'system.temp.cleanedToast': 'Removed {count} file(s), freed {size}',
+  'system.temp.statUploads': 'Uploads',
+  'system.temp.statArtifacts': 'Artifacts',
+  'system.temp.statTotal': 'Used / Limit',
+  'system.temp.enabledLabel': 'Enable temp file storage',
+  'system.temp.enabledHint':
+    'When disabled, stops generating signed artifact download links and rejects /api/v1/files uploads.',
+  'system.temp.dirLabel': 'Custom temp directory (blank uses ~/.mcp-center/temp)',
+  'system.temp.dirHint': 'Automatically organized into uploads/ and artifacts/ subdirectories.',
+  'system.temp.uploadTtlLabel': 'Upload TTL (minutes, default 60)',
+  'system.temp.artifactTtlLabel': 'Artifact TTL (hours, default 24)',
+  'system.temp.cleanupIntervalLabel': 'Cleanup interval (minutes, default 15)',
+  'system.temp.maxUploadLabel': 'Max upload size (MB, default 20)',
+  'system.temp.maxTotalLabel': 'Max total storage (MB, default 1024)',
+  'system.temp.lastCleanup': 'Last cleanup: {time}',
+  'system.openConnectionSettings': 'Buksan ang Mga Setting ng Koneksyon',
+  'settings.multiNodeTitle': 'Setup ng Multi-Node at Nakabahaging Relay',
+  'settings.multiNodeStep1':
+    'Patakbuhin ang standalone relay: docker compose --profile relay up -d (default port 8788; itakda ang RELAY_DAEMON_SECRET).',
+  'settings.multiNodeStep2':
+    'Sa bawat mcp-center node, itakda ang Relay URL sa nakabahaging relay gamit ang parehong RELAY_DAEMON_SECRET.',
+  'settings.multiNodeStep3':
+    'Panatilihing natatangi ang channel key ng bawat makina para walang banggaan sa iisang relay.',
+  'settings.multiNodeStep4': 'Iruta ang mga panlabas na client at pag-upload/pag-download ng file sa /c/<channel>/...:',
+  'settings.multiNodeHint':
+    'Ang mga halimbawang URL ay batay sa aktibong ingress o relay. Kapag pampubliko, paganahin ang API Key o OAuth 2.1.'
 }

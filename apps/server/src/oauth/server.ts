@@ -3,13 +3,15 @@ import fs from 'node:fs'
 import type http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import { Readable } from 'node:stream'
 import { URL } from 'node:url'
 import {
   normalizeApiKeyScopes,
   type ApiKeyScope,
   type AuthPrincipal,
   type OAuthGrantPublic,
-  type PendingOAuthAuthorization
+  type PendingOAuthAuthorization,
+  type ServerToolFilter
 } from '@iss-ai/mcp-center-shared'
 import type { CenterRuntime } from '@iss-ai/mcp-center-core'
 import { readBody } from '../console/body.js'
@@ -33,6 +35,7 @@ interface StoredGrant {
   clientName: string
   scopes: ApiKeyScope[]
   endpoints?: string[]
+  tools?: ServerToolFilter
   accessTokenHash: string
   refreshTokenHash: string
   createdAt: string
@@ -71,6 +74,7 @@ interface IssuedCode {
   codeChallenge: string
   scopes: ApiKeyScope[]
   endpoints?: string[]
+  tools?: ServerToolFilter
   expiresAt: number
 }
 
@@ -115,7 +119,12 @@ function extractEndpointFromResource(resource?: string | null): string | undefin
   try {
     const parsed = new URL(resource)
     const match = /^\/mcp\/([a-z][a-z0-9-]{1,31})\/?$/.exec(parsed.pathname)
-    return match?.[1]
+    if (match?.[1]) return match[1]
+    if (parsed.pathname === '/mcp' || parsed.pathname === '/mcp/') {
+      const ep = parsed.searchParams.get('endpoint')?.trim()
+      if (ep && /^[a-z][a-z0-9-]{1,31}$/.test(ep)) return ep
+    }
+    return undefined
   } catch {
     return undefined
   }
@@ -137,6 +146,21 @@ function isValidRedirectUri(uri: string): boolean {
   }
 }
 
+interface ResolvedPendingRedirect {
+  token: string
+  redirectUrl: string
+  expiresAt: number
+}
+
+function isLocalOAuthRequest(req: http.IncomingMessage): boolean {
+  if (req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.headers['x-real-ip']) {
+    return false
+  }
+  const addr = req.socket?.remoteAddress
+  if (!addr) return true
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1'
+}
+
 export interface McpOAuthServerOptions {
   filePath?: string
 }
@@ -153,6 +177,7 @@ export class McpOAuthServer {
   private state: OAuthServerFile | null = null
   private readonly pending = new Map<string, PendingAuth>()
   private readonly codes = new Map<string, IssuedCode>()
+  private readonly resolvedRedirects = new Map<string, ResolvedPendingRedirect>()
 
   constructor(
     private readonly runtime: CenterRuntime,
@@ -203,6 +228,9 @@ export class McpOAuthServer {
     for (const [code, item] of this.codes) {
       if (item.expiresAt <= now) this.codes.delete(code)
     }
+    for (const [id, item] of this.resolvedRedirects) {
+      if (item.expiresAt <= now) this.resolvedRedirects.delete(id)
+    }
   }
 
   /** 校验 OAuth Access Token（`mco_...`），返回调用主体。 */
@@ -222,7 +250,8 @@ export class McpOAuthServer {
           id: grant.id,
           name: grant.clientName,
           scopes: grant.scopes,
-          ...(grant.endpoints ? { endpoints: grant.endpoints } : {})
+          ...(grant.endpoints ? { endpoints: grant.endpoints } : {}),
+          ...(grant.tools ? { tools: grant.tools } : {})
         }
       }
     }
@@ -239,11 +268,50 @@ export class McpOAuthServer {
         clientName: grant.clientName,
         scopes: grant.scopes,
         ...(grant.endpoints ? { endpoints: grant.endpoints } : {}),
+        ...(grant.tools ? { tools: grant.tools } : {}),
         createdAt: grant.createdAt,
         expiresAt: grant.expiresAt,
         ...(grant.lastUsedAt ? { lastUsedAt: grant.lastUsedAt } : {})
       }))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  }
+
+  updateGrant(
+    id: string,
+    patch: { scopes?: ApiKeyScope[]; endpoints?: string[] | null; tools?: ServerToolFilter | null }
+  ): OAuthGrantPublic | null {
+    const data = this.load()
+    const grant = data.grants.find((item) => item.id === id && !item.revokedAt)
+    if (!grant) return null
+    if (patch.scopes && patch.scopes.length > 0) grant.scopes = patch.scopes
+    if (patch.endpoints === null) delete grant.endpoints
+    else if (patch.endpoints !== undefined) {
+      if (patch.endpoints.length > 0) grant.endpoints = patch.endpoints
+      else delete grant.endpoints
+    }
+    if (patch.tools === null) delete grant.tools
+    else if (patch.tools !== undefined) {
+      if (patch.tools.allow?.length || patch.tools.deny?.length) grant.tools = patch.tools
+      else delete grant.tools
+    }
+    this.save()
+    this.runtime.logger.log({
+      level: 'audit',
+      tool: 'oauth',
+      operation: 'write',
+      message: `已更新 OAuth 授权权限：${grant.clientName}`
+    })
+    return {
+      id: grant.id,
+      clientId: grant.clientId,
+      clientName: grant.clientName,
+      scopes: grant.scopes,
+      ...(grant.endpoints ? { endpoints: grant.endpoints } : {}),
+      ...(grant.tools ? { tools: grant.tools } : {}),
+      createdAt: grant.createdAt,
+      expiresAt: grant.expiresAt,
+      ...(grant.lastUsedAt ? { lastUsedAt: grant.lastUsedAt } : {})
+    }
   }
 
   revokeGrant(id: string): boolean {
@@ -278,7 +346,8 @@ export class McpOAuthServer {
   resolvePending(
     id: string,
     decision: 'approve' | 'deny',
-    overrideEndpoints?: string[]
+    overrideEndpoints?: string[] | null,
+    override?: { scopes?: ApiKeyScope[]; tools?: ServerToolFilter }
   ): { redirectUrl: string } | null {
     this.pruneExpired()
     const pending = this.pending.get(id)
@@ -290,25 +359,100 @@ export class McpOAuthServer {
       target.searchParams.set('error', 'access_denied')
       target.searchParams.set('error_description', 'User denied the authorization request')
       if (pending.state) target.searchParams.set('state', pending.state)
-      return { redirectUrl: target.toString() }
+      const redirectUrl = target.toString()
+      this.resolvedRedirects.set(id, {
+        token: pending.csrfToken,
+        redirectUrl,
+        expiresAt: Date.now() + AUTH_CODE_TTL_MS
+      })
+      return { redirectUrl }
     }
 
     const code = `mcc_${crypto.randomBytes(24).toString('base64url')}`
-    const endpoints = overrideEndpoints && overrideEndpoints.length > 0 ? overrideEndpoints : pending.endpoints
+    const endpoints =
+      overrideEndpoints === undefined
+        ? pending.endpoints
+        : overrideEndpoints && overrideEndpoints.length > 0
+          ? overrideEndpoints
+          : undefined
+    const scopes = override?.scopes && override.scopes.length > 0 ? override.scopes : pending.scopes
+    const tools =
+      override?.tools && (override.tools.allow?.length || override.tools.deny?.length) ? override.tools : undefined
     this.codes.set(code, {
       code,
       clientId: pending.clientId,
       clientName: pending.clientName,
       redirectUri: pending.redirectUri,
       codeChallenge: pending.codeChallenge,
-      scopes: pending.scopes,
+      scopes,
       ...(endpoints ? { endpoints } : {}),
+      ...(tools ? { tools } : {}),
       expiresAt: Date.now() + AUTH_CODE_TTL_MS
     })
 
     target.searchParams.set('code', code)
     if (pending.state) target.searchParams.set('state', pending.state)
-    return { redirectUrl: target.toString() }
+    const redirectUrl = target.toString()
+    this.resolvedRedirects.set(id, {
+      token: pending.csrfToken,
+      redirectUrl,
+      expiresAt: Date.now() + AUTH_CODE_TTL_MS
+    })
+    return { redirectUrl }
+  }
+
+  /**
+   * 处理通过中继（Relay）透传进来的公网 OAuth 2.1 / Well-Known HTTP 请求。
+   * 所有经中继进入的请求均强制视作非本机来源，防止远程自审批。
+   */
+  async handleRelayHttpRequest(input: {
+    method: string
+    path: string
+    headers?: Record<string, string>
+    body?: string
+    publicOrigin: string
+    pathPrefix?: string
+  }): Promise<{ status: number; headers: Record<string, string>; body: string }> {
+    const publicOrigin = input.publicOrigin.replace(/\/$/, '')
+    const pathPrefix = input.pathPrefix ?? ''
+    const issuerOrigin = `${publicOrigin}${pathPrefix}`
+    const url = new URL(input.path, publicOrigin)
+    const stream = Readable.from(input.body ? [Buffer.from(input.body, 'utf8')] : [])
+    const req = Object.assign(stream, {
+      method: input.method.toUpperCase(),
+      url: input.path,
+      headers: { ...(input.headers ?? {}), 'x-forwarded-for': 'relay' },
+      socket: {}
+    }) as unknown as http.IncomingMessage
+
+    let statusCode = 404
+    const resHeaders: Record<string, string> = {}
+    const chunks: string[] = []
+    const res = {
+      writeHead(status: number, headers?: Record<string, string | number | string[]>) {
+        statusCode = status
+        if (headers) {
+          for (const [k, v] of Object.entries(headers)) {
+            resHeaders[k.toLowerCase()] = Array.isArray(v) ? v.join(', ') : String(v)
+          }
+        }
+        return res
+      },
+      end(chunk?: string | Buffer) {
+        if (chunk !== undefined) chunks.push(Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk))
+        return res
+      }
+    } as unknown as http.ServerResponse
+
+    const handled = await this.handlePublicRequest(req, res, url, issuerOrigin, { pathPrefix, publicOrigin })
+    if (!handled) {
+      return {
+        status: 404,
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({ error: 'not found' })
+      }
+    }
+    return { status: statusCode, headers: resHeaders, body: chunks.join('') }
   }
 
   /**
@@ -319,9 +463,12 @@ export class McpOAuthServer {
     req: http.IncomingMessage,
     res: http.ServerResponse,
     url: URL,
-    baseOrigin: string
+    baseOrigin: string,
+    options?: { pathPrefix?: string; publicOrigin?: string }
   ): Promise<boolean> {
     const pathname = url.pathname
+    const pathPrefix = options?.pathPrefix ?? ''
+    const publicOrigin = (options?.publicOrigin ?? baseOrigin).replace(/\/$/, '')
 
     // RFC 9728: Protected Resource Metadata
     if (
@@ -330,7 +477,16 @@ export class McpOAuthServer {
         pathname.startsWith('/.well-known/oauth-protected-resource/'))
     ) {
       const suffix = pathname.slice('/.well-known/oauth-protected-resource'.length)
-      const resource = suffix && suffix !== '/' ? `${baseOrigin}${suffix}` : baseOrigin
+      let resource: string
+      if (pathPrefix.startsWith('/c/')) {
+        const channel = pathPrefix.slice(3)
+        const ep = url.searchParams.get('endpoint')?.trim()
+        resource = ep
+          ? `${publicOrigin}/mcp?channel=${encodeURIComponent(channel)}&endpoint=${encodeURIComponent(ep)}`
+          : `${publicOrigin}/mcp?channel=${encodeURIComponent(channel)}`
+      } else {
+        resource = suffix && suffix !== '/' ? `${publicOrigin}${suffix}${url.search}` : publicOrigin
+      }
       this.sendJson(res, 200, {
         resource,
         authorization_servers: [baseOrigin],
@@ -363,10 +519,16 @@ export class McpOAuthServer {
       return true
     }
 
-    // Authorization Endpoint (GET renders HTML consent page, POST processes approval)
+    // Authorization Status Polling Endpoint (for non-local waiting page)
+    if (req.method === 'GET' && pathname === '/oauth/authorize/status') {
+      this.handleAuthorizeStatus(res, url)
+      return true
+    }
+
+    // Authorization Endpoint (local: HTML consent page + POST; remote: read-only waiting page, console-only approval)
     if (pathname === '/oauth/authorize') {
       if (req.method === 'GET') {
-        this.handleAuthorizeGet(res, url)
+        this.handleAuthorizeGet(req, res, url, pathPrefix)
         return true
       }
       if (req.method === 'POST') {
@@ -441,7 +603,37 @@ export class McpOAuthServer {
     })
   }
 
-  private handleAuthorizeGet(res: http.ServerResponse, url: URL): void {
+  private handleAuthorizeStatus(res: http.ServerResponse, url: URL): void {
+    this.pruneExpired()
+    const id = url.searchParams.get('id')?.trim() ?? ''
+    const token = url.searchParams.get('token')?.trim() ?? ''
+    if (!id || !token) {
+      this.sendJson(res, 400, { error: 'Missing id or token' })
+      return
+    }
+    const pending = this.pending.get(id)
+    if (pending) {
+      if (!safeEqual(pending.csrfToken, token)) {
+        this.sendJson(res, 403, { error: 'Invalid status token' })
+        return
+      }
+      this.sendJson(res, 200, { status: 'pending' })
+      return
+    }
+    const resolved = this.resolvedRedirects.get(id)
+    if (resolved) {
+      if (!safeEqual(resolved.token, token)) {
+        this.sendJson(res, 403, { error: 'Invalid status token' })
+        return
+      }
+      this.resolvedRedirects.delete(id)
+      this.sendJson(res, 200, { status: 'resolved', redirectUrl: resolved.redirectUrl })
+      return
+    }
+    this.sendJson(res, 200, { status: 'expired' })
+  }
+
+  private handleAuthorizeGet(req: http.IncomingMessage, res: http.ServerResponse, url: URL, pathPrefix = ''): void {
     this.pruneExpired()
     const responseType = url.searchParams.get('response_type')
     const clientId = url.searchParams.get('client_id')?.trim() ?? ''
@@ -493,16 +685,39 @@ export class McpOAuthServer {
     }
     this.pending.set(pending.id, pending)
 
+    if (!isLocalOAuthRequest(req)) {
+      this.sendHtml(res, 200, this.renderRemoteWaitingPage(pending, pathPrefix))
+      return
+    }
+
     this.sendHtml(res, 200, this.renderConsentPage(pending))
   }
 
   private async handleAuthorizePost(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    if (!isLocalOAuthRequest(req)) {
+      this.sendHtml(
+        res,
+        403,
+        this.renderErrorPage(
+          '非本机来源禁止直接提交授权，请在本机 MCP Center 控制台「连接与 API → 凭证与授权」中审批。'
+        )
+      )
+      return
+    }
     const raw = await readBody(req)
     const form = new URLSearchParams(raw)
     const id = form.get('request_id') ?? ''
     const csrf = form.get('csrf_token') ?? ''
     const decision = form.get('decision') === 'approve' ? 'approve' : 'deny'
     const selectedEndpoints = form.getAll('endpoint').filter(Boolean)
+    const selectedScopes = form.getAll('scope').filter(Boolean)
+    const parsePatterns = (val: string | null): string[] =>
+      (val ?? '')
+        .split(/[,\n]+/)
+        .map((item) => item.trim())
+        .filter(Boolean)
+    const allowPatterns = parsePatterns(form.get('tools_allow'))
+    const denyPatterns = parsePatterns(form.get('tools_deny'))
 
     const pending = this.pending.get(id)
     if (!pending || !safeEqual(pending.csrfToken, csrf)) {
@@ -510,7 +725,23 @@ export class McpOAuthServer {
       return
     }
 
-    const resolved = this.resolvePending(id, decision, selectedEndpoints.length > 0 ? selectedEndpoints : undefined)
+    const enabledEndpoints = this.runtime.endpointSummaries().filter((ep) => ep.enabled)
+    const overrideEndpoints =
+      enabledEndpoints.length === 0
+        ? undefined
+        : selectedEndpoints.length > 0 && selectedEndpoints.length < enabledEndpoints.length
+          ? selectedEndpoints
+          : null
+    const scopes = selectedScopes.length > 0 ? normalizeApiKeyScopes(selectedScopes, pending.scopes) : pending.scopes
+    const tools: ServerToolFilter | undefined =
+      allowPatterns.length > 0 || denyPatterns.length > 0
+        ? {
+            ...(allowPatterns.length > 0 ? { allow: allowPatterns } : {}),
+            ...(denyPatterns.length > 0 ? { deny: denyPatterns } : {})
+          }
+        : undefined
+
+    const resolved = this.resolvePending(id, decision, overrideEndpoints, { scopes, tools })
     if (!resolved) {
       this.sendHtml(res, 400, this.renderErrorPage('授权请求已过期，请重新发起授权。'))
       return
@@ -571,6 +802,7 @@ export class McpOAuthServer {
         clientName: issued.clientName,
         scopes: issued.scopes,
         ...(issued.endpoints ? { endpoints: issued.endpoints } : {}),
+        ...(issued.tools ? { tools: issued.tools } : {}),
         accessTokenHash: sha256Hex(accessToken),
         refreshTokenHash: sha256Hex(refreshToken),
         createdAt: new Date(now).toISOString(),
@@ -698,17 +930,26 @@ button{background:#3b82f6;color:#fff;border:0;border-radius:8px;padding:8px 18px
         return `<label class="opt"><input type="checkbox" name="endpoint" value="${escapeHtml(ep.id)}" ${checked}> <span><strong>${escapeHtml(ep.name)}</strong> <code>/mcp/${escapeHtml(ep.id)}</code></span></label>`
       })
       .join('')
-    const scopesHtml = pending.scopes.map((scope) => `<span class="badge">${escapeHtml(scope)}</span>`).join(' ')
+    const scopeLabels: Record<ApiKeyScope, string> = {
+      read: 'read（只读查看）',
+      invoke: 'invoke（调用工具）',
+      admin: 'admin（管理配置）'
+    }
+    const scopeOptions = SUPPORTED_SCOPES.map((scope) => {
+      const checked = pending.scopes.includes(scope) ? 'checked' : ''
+      return `<label class="opt"><input type="checkbox" name="scope" value="${scope}" ${checked}> <span>${escapeHtml(scopeLabels[scope])}</span></label>`
+    }).join('')
 
     return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>MCP Center 授权确认</title>
 <style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px}
-.card{background:#1e293b;border:1px solid #334155;border-radius:16px;padding:28px;max-width:460px;width:100%;box-shadow:0 20px 45px rgba(0,0,0,.35)}
+.card{background:#1e293b;border:1px solid #334155;border-radius:16px;padding:28px;max-width:480px;width:100%;box-shadow:0 20px 45px rgba(0,0,0,.35)}
 h1{font-size:18px;margin:0 0 6px}p.sub{color:#94a3b8;font-size:13px;margin:0 0 18px}
 .section{margin:14px 0;padding:12px 14px;background:#0f172a;border:1px solid #334155;border-radius:10px}
 .label{font-size:12px;color:#94a3b8;margin-bottom:6px}
-.badge{display:inline-block;padding:2px 8px;border-radius:999px;background:#1d4ed8;color:#dbeafe;font-size:12px;margin-right:4px}
-.opt{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:13px;cursor:pointer}
+.opt{display:flex;align-items:center;gap:8px;padding:4px 0;font-size:13px;cursor:pointer}
 .opt code{color:#94a3b8;font-size:12px}
+details summary{font-size:12px;color:#94a3b8;cursor:pointer;user-select:none}
+input[type=text]{width:100%;box-sizing:border-box;margin-top:6px;padding:7px 10px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#f8fafc;font-size:12px;font-family:monospace}
 .actions{display:flex;gap:10px;margin-top:20px}
 button{flex:1;border:0;border-radius:8px;padding:10px 14px;font-size:14px;font-weight:600;cursor:pointer}
 .approve{background:#2563eb;color:#fff}.deny{background:#334155;color:#e2e8f0}</style></head>
@@ -717,12 +958,35 @@ button{flex:1;border:0;border-radius:8px;padding:10px 14px;font-size:14px;font-w
 <input type="hidden" name="csrf_token" value="${escapeHtml(pending.csrfToken)}">
 <h1>授权应用访问 MCP Center</h1>
 <p class="sub">客户端 <strong>${escapeHtml(pending.clientName)}</strong> 请求访问你的 MCP 出口。</p>
-<div class="section"><div class="label">请求权限范围</div><div>${scopesHtml}</div></div>
+<div class="section"><div class="label">授予权限范围</div>${scopeOptions}</div>
 ${endpoints.length > 0 ? `<div class="section"><div class="label">允许访问的出口（全选即不限制）</div>${endpointOptions}</div>` : ''}
+<div class="section"><details><summary>高级：按工具过滤（可选）</summary>
+<input type="text" name="tools_allow" placeholder="仅允许（逗号分隔，如 files__*, git__status）">
+<input type="text" name="tools_deny" placeholder="禁止工具（逗号分隔，如 shell__exec）">
+</details></div>
 <div class="actions">
 <button type="submit" name="decision" value="deny" class="deny">拒绝</button>
 <button type="submit" name="decision" value="approve" class="approve">允许访问</button>
 </div></form></body></html>`
+  }
+
+  private renderRemoteWaitingPage(pending: PendingAuth, pathPrefix = ''): string {
+    const statusUrl = `${pathPrefix}/oauth/authorize/status?id=${encodeURIComponent(pending.id)}&token=${encodeURIComponent(pending.csrfToken)}`
+    const scopeBadges = pending.scopes.map((scope) => `<code>${escapeHtml(scope)}</code>`).join(' ')
+    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>等待本机机主审批 · MCP Center</title>
+<style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px}
+.card{background:#1e293b;border:1px solid #334155;border-radius:16px;padding:28px;max-width:480px;width:100%;box-shadow:0 20px 45px rgba(0,0,0,.35)}
+h1{font-size:18px;margin:0 0 8px}p{color:#cbd5e1;font-size:13px;line-height:1.6;margin:0 0 12px}
+.box{margin:14px 0;padding:12px 14px;background:#0f172a;border:1px solid #334155;border-radius:10px;font-size:12px;color:#94a3b8}
+code{background:#1e293b;border:1px solid #334155;border-radius:5px;padding:2px 6px;color:#e2e8f0}
+.status{color:#fbbf24;font-weight:600;margin-top:12px}</style></head>
+<body><div class="card">
+<h1>等待本机机主审批</h1>
+<p>客户端 <strong>${escapeHtml(pending.clientName)}</strong> 正在请求访问 MCP Center。</p>
+<div class="box"><div>申请权限：${scopeBadges}</div><div style="margin-top:6px">为防止远程越权自审批，非本机页面无法直接批准授权。请在本机 MCP Center 控制台的 <strong>「连接与 API → 凭证与授权 → 待审批 OAuth 授权请求」</strong> 中配置权限并点击批准。</div></div>
+<p id="status" class="status">正在等待本机审批…</p>
+</div>
+<script>(function(){var url=${JSON.stringify(statusUrl)};var el=document.getElementById('status');function poll(){fetch(url,{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){if(d.status==='resolved'&&d.redirectUrl){el.textContent='审批已完成，正在跳转…';window.location.href=d.redirectUrl;return}if(d.status==='expired'){el.textContent='授权请求已过期，请重新发起授权。';return}setTimeout(poll,1500)}).catch(function(){setTimeout(poll,2500)})}setTimeout(poll,1500)})()</script></body></html>`
   }
 
   private renderErrorPage(message: string): string {

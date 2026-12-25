@@ -15,6 +15,7 @@ export interface McpToolDefinition<TShape extends z.ZodRawShape = z.ZodRawShape>
   name: string
   description: string
   shape: TShape
+  outputShape?: z.ZodRawShape
   operation: Operation
   execute(args: z.infer<z.ZodObject<TShape>>, deps: McpDeps): Promise<CallToolResult>
 }
@@ -32,6 +33,7 @@ export interface ToolSchemaEntry<TShape extends z.ZodRawShape = z.ZodRawShape> {
   readonly name: string
   readonly description: string
   readonly shape: TShape
+  readonly outputShape?: z.ZodRawShape
   readonly operation: Operation
 }
 
@@ -62,7 +64,7 @@ export interface AdaptToolMapOptions<TContext> {
     ctx: TContext
   ): Promise<BeforeExecuteResult<TContext>>
   /** 自定义普通返回值到 CallToolResult 的映射；默认 string 走 ok()，对象走 ok(json())。 */
-  formatResult?(result: unknown): CallToolResult
+  formatResult?(result: unknown, deps?: McpDeps): CallToolResult
 }
 
 /** 声明单个 MCP 工具，保留 zod shape 到 execute(args) 的类型推导。 */
@@ -75,8 +77,13 @@ export function defineTool<TShape extends z.ZodRawShape>(
 /** 把一组声明式工具批量注册到 ToolRegistrar。 */
 export function registerTools(registrar: ToolRegistrar, deps: McpDeps, tools: readonly McpToolDefinition<any>[]): void {
   for (const tool of tools) {
-    registrar.register(tool.name, tool.description, tool.shape, tool.operation, (args) =>
-      tool.execute(args as never, deps)
+    registrar.register(
+      tool.name,
+      tool.description,
+      tool.shape,
+      tool.operation,
+      (args) => tool.execute(args as never, deps),
+      tool.outputShape
     )
   }
 }
@@ -100,9 +107,16 @@ export function defineMcpPackage(definition: McpPackageDefinition): McpPackage {
   }
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
 function defaultFormatResult(result: unknown): CallToolResult {
   if (typeof result === 'string') return ok(result)
   if (result === undefined || result === null) return ok('')
+  if (isPlainRecord(result)) {
+    return { ...ok(json(result)), structuredContent: result }
+  }
   return ok(json(result))
 }
 
@@ -121,6 +135,7 @@ export function adaptToolMap<TContext>(
       name: entry.schema.name,
       description: entry.schema.description,
       shape: entry.schema.shape,
+      ...(entry.schema.outputShape ? { outputShape: entry.schema.outputShape } : {}),
       operation: entry.schema.operation,
       async execute(rawArgs, deps) {
         let ctx = options.createContext(deps)
@@ -133,7 +148,7 @@ export function adaptToolMap<TContext>(
         }
         try {
           const value = await entry.handler(args, ctx)
-          return format(value)
+          return format(value, deps)
         } catch (error) {
           return fail(error instanceof Error ? error.message : String(error))
         }

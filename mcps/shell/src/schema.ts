@@ -7,6 +7,11 @@ export const shWhichSchema = {
   operation: 'read',
   shape: {
     command: z.string().min(1).describe('命令名，例如 node、pnpm、git、docker')
+  },
+  outputShape: {
+    command: z.string(),
+    found: z.boolean(),
+    path: z.string().optional()
   }
 } as const
 
@@ -36,6 +41,13 @@ export const shJobOutputSchema = {
   operation: 'read',
   shape: {
     jobId: z.string().describe('后台任务 ID')
+  },
+  outputShape: {
+    id: z.string(),
+    command: z.string(),
+    status: z.enum(['running', 'done', 'failed']),
+    exitCode: z.number().int().nullable().optional(),
+    output: z.string()
   }
 } as const
 
@@ -46,6 +58,14 @@ export const shJobWaitSchema = {
   shape: {
     jobId: z.string().describe('后台任务 ID'),
     timeoutMs: z.number().int().min(100).max(600000).optional().describe('最长等待毫秒数，默认 30000')
+  },
+  outputShape: {
+    id: z.string(),
+    command: z.string(),
+    status: z.enum(['running', 'done', 'failed']),
+    exitCode: z.number().int().nullable().optional(),
+    output: z.string(),
+    timedOut: z.boolean()
   }
 } as const
 
@@ -55,6 +75,14 @@ export const shJobKillSchema = {
   operation: 'execute',
   shape: {
     jobId: z.string().describe('后台任务 ID')
+  },
+  outputShape: {
+    id: z.string(),
+    command: z.string(),
+    status: z.enum(['running', 'done', 'failed']),
+    exitCode: z.number().int().nullable().optional(),
+    killed: z.boolean(),
+    message: z.string()
   }
 } as const
 

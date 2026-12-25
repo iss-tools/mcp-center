@@ -401,6 +401,28 @@ export const id: Record<MessageKey, string> = {
   'tools.result.err': 'Alat Mengembalikan Kesalahan',
   'tools.result.nonText': 'Mengembalikan konten {type}{mime}; konsol hanya menampilkan teks',
   'tools.result.noContent': 'Tidak ada array content dalam hasil.',
+  'tools.audio.download': 'Unduh audio',
+  'tools.subtitle.copy': 'Salin subtitle',
+  'tools.subtitle.download': 'Unduh',
+  'tools.form.requiredGroup': 'Parameter wajib',
+  'tools.form.optionalGroup': 'Opsional / Lanjutan',
+  'tools.form.addItem': 'Tambah item',
+  'tools.form.addPair': 'Tambah pasangan kunci-nilai',
+  'tools.form.keyPlaceholder': 'Kunci',
+  'tools.form.valuePlaceholder': 'Nilai',
+  'tools.form.outputSchema': 'Kontrak keluaran (outputSchema)',
+  'tools.form.fillExample': 'Isi contoh',
+  'tools.form.reset': 'Atur ulang',
+  'tools.result.tabPreview': 'Pratinjau',
+  'tools.result.tabJson': 'JSON',
+  'tools.result.tabRaw': 'Mentah',
+  'tools.table.search': 'Saring baris…',
+  'tools.table.rows': '{count} baris',
+  'tools.table.showMore': 'Tampilkan lebih banyak ({remaining} tersisa)',
+  'tools.pdf.preview': 'Pratinjau PDF',
+  'tools.pdf.hide': 'Sembunyikan pratinjau',
+  'tools.image.download': 'Unduh gambar',
+  'tools.srt.import': 'Impor file subtitle',
   'tools.httpTitle': 'Permintaan HTTP Setara',
   'tools.selectPrompt': 'Pilih alat di sebelah kiri; pastikan MCP terhubung dan aktif.',
   'tools.historyTitle': 'Panggilan Terbaru',
@@ -451,6 +473,15 @@ export const id: Record<MessageKey, string> = {
   'builtin.mcp.search.name': 'Alat Pencarian Web',
 
   'builtin.mcp.search.desc': 'Pencarian web multi-mesin dan ekstraksi konten halaman web dengan fallback otomatis',
+  'builtin.mcp.translate.name': 'Alat Terjemahan',
+  'builtin.mcp.translate.desc':
+    'Terjemahan teks dan batch tanpa API key, deteksi bahasa, dan daftar bahasa dengan fallback Google/Edge serta cache lokal',
+  'builtin.mcp.tts.name': 'Alat Sintesis Suara',
+  'builtin.mcp.tts.desc':
+    'Edge TTS tanpa API key: filter suara neural, kontrol kecepatan/nada, sintesis tunggal & batch, serta subtitle SRT dua arah',
+  'builtin.mcp.barcode.name': 'Perangkat Barcode & Kode QR',
+  'builtin.mcp.barcode.desc':
+    'Pembuatan QR & 13 barcode 1D/2D offline, pemindaian gambar, pembuat payload Wi-Fi/vCard/TOTP, batch, dan validasi digit cek',
   'builtin.mcp.apple.name': 'Alat Aplikasi Apple',
   'builtin.mcp.apple.desc':
     'Aplikasi macOS lokal (Numbers, Pages, Keynote, Catatan, Mail, Kalender, Pengingat, Kontak)',
@@ -968,5 +999,36 @@ export const id: Record<MessageKey, string> = {
   'settings.api.expiresLabel': 'Expires {time}',
   'settings.oauth.title': 'OAuth 2.1 Authorized Clients',
   'settings.oauth.empty': 'No MCP clients have been authorized via OAuth 2.1 yet',
-  'settings.oauth.revoked': 'OAuth grant revoked'
+  'settings.oauth.revoked': 'OAuth grant revoked',
+  'system.temp.title': 'Temp Files & Artifacts',
+  'system.temp.desc':
+    'Manage the unified temp directory for uploads and generated artifacts, signed downloads, size limits, and scheduled cleanup.',
+  'system.temp.cleanupBtn': 'Clean Up Now',
+  'system.temp.cleanedToast': 'Removed {count} file(s), freed {size}',
+  'system.temp.statUploads': 'Uploads',
+  'system.temp.statArtifacts': 'Artifacts',
+  'system.temp.statTotal': 'Used / Limit',
+  'system.temp.enabledLabel': 'Enable temp file storage',
+  'system.temp.enabledHint':
+    'When disabled, stops generating signed artifact download links and rejects /api/v1/files uploads.',
+  'system.temp.dirLabel': 'Custom temp directory (blank uses ~/.mcp-center/temp)',
+  'system.temp.dirHint': 'Automatically organized into uploads/ and artifacts/ subdirectories.',
+  'system.temp.uploadTtlLabel': 'Upload TTL (minutes, default 60)',
+  'system.temp.artifactTtlLabel': 'Artifact TTL (hours, default 24)',
+  'system.temp.cleanupIntervalLabel': 'Cleanup interval (minutes, default 15)',
+  'system.temp.maxUploadLabel': 'Max upload size (MB, default 20)',
+  'system.temp.maxTotalLabel': 'Max total storage (MB, default 1024)',
+  'system.temp.lastCleanup': 'Last cleanup: {time}',
+  'system.openConnectionSettings': 'Buka Pengaturan Koneksi',
+  'settings.multiNodeTitle': 'Panduan Multi-Node & Relay Bersama',
+  'settings.multiNodeStep1':
+    'Jalankan relay mandiri: docker compose --profile relay up -d (port host 8788 default; disarankan set RELAY_DAEMON_SECRET).',
+  'settings.multiNodeStep2':
+    'Di setiap node mcp-center, ubah URL Relay di atas ke relay bersama dengan RELAY_DAEMON_SECRET yang sama.',
+  'settings.multiNodeStep3':
+    'Pastikan kunci kanal (channel) tiap mesin unik agar beberapa node dapat berbagi satu relay tanpa konflik.',
+  'settings.multiNodeStep4':
+    'Arahkan klien eksternal dan unggah/unduh file lintas mesin melalui prefiks /c/<channel>/...:',
+  'settings.multiNodeHint':
+    'Contoh URL memakai ingress/relay aktif Anda. Untuk akses publik, aktifkan API Key atau OAuth 2.1.'
 }

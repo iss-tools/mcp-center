@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, reactive, ref } from 'vue'
-import { endpointAllowsTool, isHighRiskTool, qualifyTool, type Endpoint } from '@iss-ai/mcp-center-shared'
-import { KeyRound, Layers, Lock, Plug, Plus, RefreshCw, Trash2, Waypoints } from 'lucide-vue-next'
+import { Layers, Plug, Plus, Trash2, Waypoints } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Modal } from '@/components/ui/modal'
@@ -11,7 +10,7 @@ import { useCenter } from '@/composables/useCenter'
 import { useI18n } from '@/composables/useI18n'
 import { confirmDelete } from '@/lib/confirm'
 import { localizedServerName } from '@/lib/i18n-entities'
-import type { EndpointAuthMode, EndpointNaming, EndpointSummary } from '@/types'
+import type { EndpointNaming, EndpointSummary } from '@/types'
 
 const AccessGuide = defineAsyncComponent(() => import('@/components/AccessGuide.vue'))
 
@@ -74,12 +73,7 @@ interface Draft {
   mcps: string[]
   allSources: boolean
   naming: EndpointNaming
-  authMode: EndpointAuthMode
-  allowOAuth: boolean
-  dedicatedChannel: boolean
-  hasExistingChannel: boolean
   enabled: boolean
-  deniedTools: string[]
 }
 
 const emptyDraft = (): Draft => ({
@@ -89,23 +83,12 @@ const emptyDraft = (): Draft => ({
   mcps: [],
   allSources: false,
   naming: 'auto',
-  authMode: 'local-open',
-  allowOAuth: true,
-  dedicatedChannel: false,
-  hasExistingChannel: false,
-  enabled: true,
-  deniedTools: []
+  enabled: true
 })
 
 const namingOptions = computed<SelectOption<EndpointNaming>[]>(() => [
   { value: 'auto', label: t('groups.form.namingAuto') },
   { value: 'qualified', label: t('groups.form.namingQualified') }
-])
-
-const authModeOptions = computed<SelectOption<EndpointAuthMode>[]>(() => [
-  { value: 'local-open', label: t('groups.auth.localOpen') },
-  { value: 'required', label: t('groups.auth.required') },
-  { value: 'none', label: t('groups.auth.none') }
 ])
 
 const draft = reactive<Draft>(emptyDraft())
@@ -115,34 +98,6 @@ const formNotice = ref('')
 const saving = ref(false)
 const busy = ref('')
 
-const candidateToolGroups = computed(() => {
-  const selectedServers = draft.allSources
-    ? servers.value
-    : servers.value.filter((entry) => draft.mcps.includes(entry.id))
-  return selectedServers
-    .map((entry) => {
-      const names = entry.toolNames ?? []
-      const descMap = new Map((entry.capabilities?.tools ?? []).map((item) => [item.name, item.description]))
-      return {
-        serverId: entry.id,
-        serverName: localizedServerName(entry),
-        tools: names.map((tool) => ({
-          serverId: entry.id,
-          tool,
-          qualified: qualifyTool(entry.id, tool),
-          description: descMap.get(tool) ?? ''
-        }))
-      }
-    })
-    .filter((group) => group.tools.length > 0)
-})
-
-const candidateTools = computed(() => candidateToolGroups.value.flatMap((group) => group.tools))
-const deniedSet = computed(() => new Set(draft.deniedTools))
-const selectedToolsCount = computed(
-  () => candidateTools.value.filter((item) => !deniedSet.value.has(item.qualified)).length
-)
-
 function openCreate(): void {
   Object.assign(draft, emptyDraft())
   editingId.value = ''
@@ -151,18 +106,6 @@ function openCreate(): void {
 }
 
 function openEdit(group: EndpointSummary): void {
-  const fakeEndpoint = { tools: group.tools } as Endpoint
-  const selectedServers = group.allSources
-    ? servers.value
-    : servers.value.filter((entry) => group.sources.includes(entry.id))
-  const denied: string[] = []
-  for (const entry of selectedServers) {
-    for (const tool of entry.toolNames ?? []) {
-      if (!endpointAllowsTool(fakeEndpoint, tool, entry.id)) {
-        denied.push(qualifyTool(entry.id, tool))
-      }
-    }
-  }
   Object.assign(draft, {
     id: group.id,
     name: group.name,
@@ -170,12 +113,7 @@ function openEdit(group: EndpointSummary): void {
     mcps: [...group.sources],
     allSources: group.allSources,
     naming: group.naming === 'qualified' ? 'qualified' : 'auto',
-    authMode: group.auth?.mode ?? 'local-open',
-    allowOAuth: group.auth?.allowOAuth ?? true,
-    dedicatedChannel: Boolean(group.channel),
-    hasExistingChannel: Boolean(group.channel),
-    enabled: group.enabled,
-    deniedTools: denied
+    enabled: group.enabled
   })
   editingId.value = group.id
   formNotice.value = ''
@@ -186,26 +124,6 @@ function toggleMcp(id: string): void {
   const index = draft.mcps.indexOf(id)
   if (index >= 0) draft.mcps.splice(index, 1)
   else draft.mcps.push(id)
-}
-
-function toggleGroupTool(qualified: string): void {
-  const index = draft.deniedTools.indexOf(qualified)
-  if (index >= 0) draft.deniedTools.splice(index, 1)
-  else draft.deniedTools.push(qualified)
-}
-
-function enableAllGroupTools(): void {
-  draft.deniedTools = []
-}
-
-function enableReadOnlyGroupTools(): void {
-  draft.deniedTools = candidateTools.value
-    .filter((item) => isHighRiskTool({ tool: item.tool }))
-    .map((item) => item.qualified)
-}
-
-function disableAllGroupTools(): void {
-  draft.deniedTools = candidateTools.value.map((item) => item.qualified)
 }
 
 async function submit(): Promise<void> {
@@ -224,22 +142,12 @@ async function submit(): Promise<void> {
     return
   }
 
-  const activeSet = new Set(candidateTools.value.map((item) => item.qualified))
-  const deny = draft.deniedTools.filter((qualified) => activeSet.has(qualified))
-
   const payload: Record<string, unknown> = {
     name: draft.name.trim() || id,
     description: draft.description.trim() || undefined,
     sources: draft.allSources ? '*' : draft.mcps,
     naming: draft.naming,
-    auth: { mode: draft.authMode, allowOAuth: draft.allowOAuth },
-    enabled: draft.enabled,
-    tools: deny.length > 0 ? { allow: [], deny } : null
-  }
-  if (draft.dedicatedChannel && !draft.hasExistingChannel) {
-    payload.channel = 'auto'
-  } else if (!draft.dedicatedChannel && draft.hasExistingChannel) {
-    payload.channel = null
+    enabled: draft.enabled
   }
 
   saving.value = true
@@ -261,18 +169,6 @@ async function toggle(group: EndpointSummary): Promise<void> {
   busy.value = group.id
   try {
     await center.updateEndpoint(group.id, { enabled: !group.enabled })
-  } catch (cause) {
-    center.showToast(cause instanceof Error ? cause.message : String(cause))
-  } finally {
-    busy.value = ''
-  }
-}
-
-async function rotateChannel(group: EndpointSummary): Promise<void> {
-  if (!window.confirm(t('overview.rotateConfirm'))) return
-  busy.value = group.id
-  try {
-    await center.rotateEndpointChannel(group.id)
   } catch (cause) {
     center.showToast(cause instanceof Error ? cause.message : String(cause))
   } finally {
@@ -351,27 +247,6 @@ async function remove(group: EndpointSummary): Promise<void> {
               <span class="rounded-full border px-2 py-0.5 text-[10px] text-muted-foreground">
                 {{ group.naming === 'flat' ? t('groups.namingFlat') : t('groups.namingQualified') }}
               </span>
-              <span
-                v-if="group.auth?.mode === 'required'"
-                class="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] text-amber-700"
-              >
-                <Lock class="h-2.5 w-2.5" />
-                {{ t('groups.auth.requiredBadge') }}
-              </span>
-              <span
-                v-else-if="group.auth?.mode === 'none'"
-                class="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] text-rose-700"
-              >
-                {{ t('groups.auth.noneBadge') }}
-              </span>
-              <span
-                v-if="group.channel"
-                class="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] text-indigo-700"
-                :title="t('groups.dedicatedChannelTooltip')"
-              >
-                <KeyRound class="h-2.5 w-2.5" />
-                {{ t('groups.dedicatedChannel') }}
-              </span>
             </div>
             <p v-if="group.description" class="mt-1.5 text-xs text-muted-foreground">{{ group.description }}</p>
             <div class="mt-2 flex flex-wrap gap-1">
@@ -403,17 +278,6 @@ async function remove(group: EndpointSummary): Promise<void> {
             <Button variant="outline" size="sm" @click="openConnect(group)">
               <Plug class="h-3.5 w-3.5" />
               {{ t('common.connect') }}
-            </Button>
-            <Button
-              v-if="group.channel"
-              variant="outline"
-              size="sm"
-              :title="t('groups.rotateChannelTooltip')"
-              :disabled="busy === group.id"
-              @click="rotateChannel(group)"
-            >
-              <RefreshCw class="h-3.5 w-3.5" />
-              {{ t('groups.rotateChannel') }}
             </Button>
             <Button variant="outline" size="sm" @click="openEdit(group)">{{ t('common.edit') }}</Button>
             <Button
@@ -467,30 +331,9 @@ async function remove(group: EndpointSummary): Promise<void> {
             :placeholder="t('groups.form.descPlaceholder')"
           />
         </label>
-        <div class="block">
+        <div class="block sm:col-span-2">
           <span class="text-xs font-medium text-muted-foreground">{{ t('groups.form.naming') }}</span>
           <Select v-model="draft.naming" :options="namingOptions" class="mt-1.5" />
-        </div>
-        <div class="block">
-          <span class="text-xs font-medium text-muted-foreground">{{ t('groups.auth.label') }}</span>
-          <Select v-model="draft.authMode" :options="authModeOptions" class="mt-1.5" />
-        </div>
-        <div
-          v-if="draft.authMode !== 'none'"
-          class="flex items-center justify-between rounded-lg border px-4 py-2.5 sm:col-span-2"
-        >
-          <div>
-            <p class="text-xs font-medium">{{ t('groups.auth.allowOAuthTitle') }}</p>
-            <p class="text-[11px] text-muted-foreground">{{ t('groups.auth.allowOAuthDesc') }}</p>
-          </div>
-          <Switch v-model="draft.allowOAuth" />
-        </div>
-        <div class="flex items-center justify-between rounded-lg border px-4 py-2.5 sm:col-span-2">
-          <div>
-            <p class="text-xs font-medium">{{ t('groups.form.dedicatedTitle') }}</p>
-            <p class="text-[11px] text-muted-foreground">{{ t('groups.form.dedicatedDesc') }}</p>
-          </div>
-          <Switch v-model="draft.dedicatedChannel" />
         </div>
         <div class="flex items-center justify-between rounded-lg border px-4 py-2.5 sm:col-span-2">
           <div>
@@ -545,59 +388,6 @@ async function remove(group: EndpointSummary): Promise<void> {
           <p v-if="servers.length === 0" class="px-3 py-6 text-center text-[11px] text-muted-foreground">
             {{ t('groups.form.noMcps') }}
           </p>
-        </div>
-      </div>
-
-      <div class="mt-4">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
-            <span class="text-xs font-medium text-muted-foreground">{{ t('groups.form.toolFilter') }}</span>
-            <span v-if="candidateTools.length" class="text-[11px] text-muted-foreground">
-              {{ t('groups.form.toolFilterCount', { enabled: selectedToolsCount, total: candidateTools.length }) }}
-            </span>
-          </div>
-          <div v-if="candidateTools.length" class="flex items-center gap-1">
-            <Button variant="ghost" size="sm" class="h-6 px-2 text-[11px]" @click="enableAllGroupTools">
-              {{ t('mcps.detail.enableAll') }}
-            </Button>
-            <Button variant="ghost" size="sm" class="h-6 px-2 text-[11px]" @click="enableReadOnlyGroupTools">
-              {{ t('mcps.detail.readOnlyOnly') }}
-            </Button>
-            <Button variant="ghost" size="sm" class="h-6 px-2 text-[11px]" @click="disableAllGroupTools">
-              {{ t('mcps.detail.disableAll') }}
-            </Button>
-          </div>
-        </div>
-
-        <div
-          v-if="candidateToolGroups.length === 0"
-          class="mt-2 rounded-lg border bg-secondary/30 px-3 py-3 text-[11px] text-muted-foreground"
-        >
-          {{ t('groups.form.toolFilterEmpty') }}
-        </div>
-        <div v-else class="mt-2 max-h-56 space-y-2.5 overflow-y-auto rounded-lg border p-3">
-          <div v-for="group in candidateToolGroups" :key="group.serverId">
-            <p class="mb-1.5 text-[11px] font-medium text-muted-foreground">
-              {{ group.serverName }} <span class="mono text-[10px]">({{ group.serverId }})</span>
-            </p>
-            <div class="flex flex-wrap gap-1.5">
-              <button
-                v-for="item in group.tools"
-                :key="item.qualified"
-                type="button"
-                class="mono rounded border px-2 py-0.5 text-[10px] transition-colors"
-                :class="
-                  !deniedSet.has(item.qualified)
-                    ? 'border-primary/30 bg-primary/5 text-foreground hover:bg-primary/10'
-                    : 'border-dashed text-muted-foreground line-through opacity-55 hover:opacity-80'
-                "
-                :title="item.description"
-                @click="toggleGroupTool(item.qualified)"
-              >
-                {{ item.tool }}
-              </button>
-            </div>
-          </div>
         </div>
       </div>
 

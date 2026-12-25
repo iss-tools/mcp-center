@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   defaultEndpoints,
+  effectiveEndpointAuth,
   effectiveNaming,
-  endpointAllowsTool,
   normalizeEndpoint,
   normalizeEndpoints,
   resolveEndpointSources,
@@ -57,28 +57,22 @@ describe('出口归一化', () => {
     expect(next.createdAt).toBe(previous.createdAt)
   })
 
-  it('显式提交空值时清空 description / sources / tools.allow / tools.deny', () => {
+  it('显式提交空值时清空 description 与 sources', () => {
     const previous = normalizeEndpoint({
       id: 'coding',
       name: '编码',
       description: '旧描述',
-      sources: ['files', 'git'],
-      tools: { allow: ['fs_*'], deny: ['fs_delete'] }
+      sources: ['files', 'git']
     })
     const cleared = normalizeEndpoint(
       {
         description: '',
-        sources: [],
-        tools: { allow: [], deny: [] }
+        sources: []
       },
       previous
     )
     expect(cleared.description).toBeUndefined()
     expect(cleared.sources).toEqual([])
-    expect(cleared.tools).toBeUndefined()
-
-    const partialTools = normalizeEndpoint({ tools: { deny: [] } }, previous)
-    expect(partialTools.tools).toEqual({ allow: ['fs_*'], deny: undefined })
   })
 
   it('列表里单条写坏只丢这一条，重复 id 只留第一条', () => {
@@ -96,7 +90,7 @@ describe('出口归一化', () => {
   })
 })
 
-describe('出口视图', () => {
+describe('出口视图与全局认证策略', () => {
   it('星号展开成全部源，未知源被静默跳过', () => {
     expect(resolveEndpointSources(endpoint({ sources: '*' }), ['files', 'git'])).toEqual(['files', 'git'])
     expect(resolveEndpointSources(endpoint({ sources: ['files', 'ghost'] }), ['files', 'git'])).toEqual(['files'])
@@ -112,20 +106,12 @@ describe('出口视图', () => {
     expect(effectiveNaming(endpoint({ naming: 'qualified' }), 1)).toBe('qualified')
   })
 
-  it('工具过滤：deny 优先于 allow，支持裸名和 serverId__tool 限定名', () => {
-    expect(endpointAllowsTool(endpoint(), 'fs_read')).toBe(true)
-    const filtered = endpoint({ tools: { allow: ['fs_*', 'git_*'] } })
-    expect(endpointAllowsTool(filtered, 'fs_read')).toBe(true)
-    expect(endpointAllowsTool(filtered, 'sh_run')).toBe(false)
-    const denied = endpoint({ tools: { allow: ['fs_*'], deny: ['fs_delete'] } })
-    expect(endpointAllowsTool(denied, 'fs_delete')).toBe(false)
-    expect(endpointAllowsTool(denied, 'fs_read')).toBe(true)
-
-    const scoped = endpoint({ tools: { deny: ['files__fs_delete', 'shell__*'] } })
-    expect(endpointAllowsTool(scoped, 'fs_delete', 'files')).toBe(false)
-    expect(endpointAllowsTool(scoped, 'fs_delete', 'other')).toBe(true)
-    expect(endpointAllowsTool(scoped, 'fs_read', 'files')).toBe(true)
-    expect(endpointAllowsTool(scoped, 'sh_run', 'shell')).toBe(false)
+  it('全局出口认证默认 local-open 且允许 OAuth', () => {
+    expect(effectiveEndpointAuth()).toEqual({ mode: 'local-open', allowOAuth: true })
+    expect(effectiveEndpointAuth({ mode: 'required', allowOAuth: false })).toEqual({
+      mode: 'required',
+      allowOAuth: false
+    })
   })
 
   it('stdio 只能被一个启用的出口声明', () => {

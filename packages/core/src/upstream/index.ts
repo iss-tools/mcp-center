@@ -8,11 +8,12 @@ import { StdioUpstream } from './stdio.js'
 
 export * from './auth.js'
 
-/** 上游报出的一个工具；`inputSchema` 是原样透传的 JSON Schema。 */
+/** 上游报出的一个工具；`inputSchema` / `outputSchema` 是原样透传的 JSON Schema。 */
 export interface UpstreamTool {
   name: string
   description?: string
   inputSchema: Record<string, unknown>
+  outputSchema?: Record<string, unknown>
   annotations?: Record<string, unknown>
 }
 

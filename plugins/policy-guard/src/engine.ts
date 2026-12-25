@@ -417,7 +417,11 @@ function judge(config: PolicyConfig, call: PolicyContext): Judgement {
     steps.push({ label: '结构检查', decision: 'deny', detail: result.reason })
     return { result, steps }
   }
-  if ((call.operation === 'read' || call.operation === 'write' || call.operation === 'delete') && !call.targetPath) {
+  if (
+    (call.operation === 'read' || call.operation === 'write' || call.operation === 'delete') &&
+    !call.targetPath &&
+    (call.serverId === 'files' || !command)
+  ) {
     const result = { decision: 'deny' as PolicyDecision, reason: '文件操作缺少目标路径' }
     steps.push({ label: '结构检查', decision: 'deny', detail: result.reason })
     return { result, steps }
@@ -437,7 +441,9 @@ function judge(config: PolicyConfig, call: PolicyContext): Judgement {
   let ruleResult: PolicyResult
   if (rule) {
     // 必须对归一化之前的原始命令检测控制符，避免换行符被压缩成空格而绕过检查。
-    const isCompound = rule.decision === 'allow' && command && containsShellControlSyntax(rawCommand)
+    // 仅对 execute 类命令检测 Shell 控制符，避免 URL 查询参数（&）或带括号路径误触发。
+    const isCompound =
+      call.operation === 'execute' && rule.decision === 'allow' && command && containsShellControlSyntax(rawCommand)
     ruleResult = isCompound
       ? {
           decision: 'ask',

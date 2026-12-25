@@ -1,31 +1,78 @@
 import { z } from 'zod'
 import {
   macosClipboardRead,
+  macosClipboardReadImage,
   macosClipboardWrite,
+  macosClipboardWriteImage,
   macosNotify,
   macosSay,
+  macosSayVoices,
   macosShortcutsList,
-  macosShortcutsRun
+  macosShortcutsRun,
+  macosSoundsList
 } from './modules/desktop.js'
 import { macosDocConvert, macosImageConvert, macosImageInfo, macosQuicklookThumbnail } from './modules/media.js'
 import {
   macosAppOpen,
+  macosAppQuit,
+  macosAppsInstalled,
   macosAppsList,
+  macosDisplaysList,
   macosScreenshot,
   macosSetAppearance,
   macosSetVolume,
   macosSystemStatus,
+  macosWindowManage,
   macosWindowsList
 } from './modules/system.js'
-import { macosDetectBarcodes, macosDetectLanguage, macosOcrImage, macosOcrPdf } from './modules/vision.js'
 import {
+  macosDetectBarcodes,
+  macosDetectLanguage,
+  macosOcrImage,
+  macosOcrLanguages,
+  macosOcrPdf
+} from './modules/vision.js'
+import {
+  macosBrowserActivateTab,
+  macosBrowserCloseTab,
   macosBrowserOpen,
   macosBrowserTabs,
   macosFileMetadata,
+  macosFinderCurrentFolder,
   macosFinderReveal,
   macosFinderSelection,
   macosSpotlightSearch
 } from './modules/workspace.js'
+
+// -------------------- 公共输出结构片段 --------------------
+
+const supportedBrowserEnum = z.enum(['Google Chrome', 'Safari', 'Arc', 'Microsoft Edge', 'Brave Browser'])
+
+const ocrBlockOutputSchema = z.object({
+  text: z.string(),
+  confidence: z.number(),
+  box: z.object({
+    x: z.number(),
+    y: z.number(),
+    width: z.number(),
+    height: z.number()
+  })
+})
+
+const ocrImageOutputSchema = z.object({
+  path: z.string().optional(),
+  source: z.literal('base64').optional(),
+  text: z.string(),
+  lineCount: z.number().int(),
+  blocks: z.array(ocrBlockOutputSchema).optional()
+})
+
+const displayRectOutputSchema = z.object({
+  x: z.number(),
+  y: z.number(),
+  width: z.number(),
+  height: z.number()
+})
 
 // -------------------- Vision OCR / PDFKit / NaturalLanguage --------------------
 
@@ -48,9 +95,24 @@ export const macosOcrImageSchema = {
     languages: z
       .array(z.string().min(1))
       .optional()
-      .describe('识别语言列表，默认 ["zh-Hans","zh-Hant","en-US","ja-JP"]'),
+      .describe('识别语言列表，默认 ["zh-Hans","zh-Hant","en-US","ja-JP"]（可用 macos_ocr_languages 查询）'),
     level: z.enum(['accurate', 'fast']).optional().describe('识别精度模式，默认 accurate'),
     includeBoxes: z.boolean().optional().describe('是否返回每行文本的归一化坐标框与置信度')
+  },
+  outputShape: ocrImageOutputSchema.shape
+} as const
+
+export const macosOcrLanguagesSchema = {
+  name: 'macos_ocr_languages',
+  description: '查询当前 macOS Apple Vision 框架支持的 OCR 识别语言代码列表',
+  operation: 'read',
+  shape: {
+    level: z.enum(['accurate', 'fast']).optional().describe('识别精度模式，默认 accurate')
+  },
+  outputShape: {
+    level: z.enum(['accurate', 'fast']),
+    count: z.number().int(),
+    languages: z.array(z.string())
   }
 } as const
 
@@ -74,6 +136,22 @@ export const macosOcrPdfSchema = {
     endPage: z.number().int().min(1).optional().describe('结束页码（单次最多 20 页）'),
     languages: z.array(z.string().min(1)).optional().describe('OCR 识别语言列表'),
     scale: z.number().min(1).max(4).optional().describe('扫描页渲染倍率，默认 2.0')
+  },
+  outputShape: {
+    path: z.string().optional(),
+    source: z.literal('base64').optional(),
+    totalPages: z.number().int(),
+    processedRange: z.object({
+      startPage: z.number().int(),
+      endPage: z.number().int()
+    }),
+    pages: z.array(
+      z.object({
+        page: z.number().int(),
+        method: z.enum(['text', 'ocr']),
+        text: z.string()
+      })
+    )
   }
 } as const
 
@@ -89,6 +167,18 @@ export const macosDetectBarcodesSchema = {
       .optional()
       .describe('图片 Base64 内容（支持纯 Base64 或 data:image/...;base64,...，与 file 二选一）'),
     mimeType: z.string().min(1).optional().describe('可选图片 MIME 类型')
+  },
+  outputShape: {
+    path: z.string().optional(),
+    source: z.literal('base64').optional(),
+    count: z.number().int(),
+    barcodes: z.array(
+      z.object({
+        symbology: z.string(),
+        payload: z.string(),
+        confidence: z.number()
+      })
+    )
   }
 } as const
 
@@ -99,6 +189,15 @@ export const macosDetectLanguageSchema = {
   shape: {
     text: z.string().min(1).describe('待检测文本'),
     maxHypotheses: z.number().int().min(1).max(10).optional().describe('返回候选语种数量，默认 3')
+  },
+  outputShape: {
+    dominantLanguage: z.string().nullable(),
+    hypotheses: z.array(
+      z.object({
+        language: z.string(),
+        confidence: z.number()
+      })
+    )
   }
 } as const
 
@@ -108,7 +207,41 @@ export const macosClipboardReadSchema = {
   name: 'macos_clipboard_read',
   description: '读取 macOS 系统剪贴板当前纯文本内容',
   operation: 'read',
-  shape: {}
+  shape: {},
+  outputShape: {
+    text: z.string(),
+    length: z.number().int()
+  }
+} as const
+
+export const macosClipboardReadImageSchema = {
+  name: 'macos_clipboard_read_image',
+  description: '读取 macOS 系统剪贴板中的图片（PNG），支持 Vision OCR、返回 Base64 或 MCP 原生图片块',
+  operation: 'read',
+  shape: {
+    maxDimension: z
+      .number()
+      .int()
+      .min(64)
+      .max(8192)
+      .optional()
+      .describe('等比缩放最大边长（像素），默认返回内联图片时缩放至 1920'),
+    ocr: z.boolean().optional().describe('是否执行 Vision OCR 并返回识别文本，默认 true'),
+    languages: z.array(z.string().min(1)).optional().describe('启用 ocr 时的识别语言列表'),
+    returnBase64: z.boolean().optional().describe('是否在 JSON 结果中返回 base64 与 dataUri'),
+    returnImage: z.boolean().optional().describe('是否以 MCP 原生 image 内容块返回图片（推荐多模态客户端使用）')
+  },
+  outputShape: {
+    hasImage: z.boolean(),
+    message: z.string().optional(),
+    width: z.number().int().optional(),
+    height: z.number().int().optional(),
+    ocr: ocrImageOutputSchema.optional(),
+    mimeType: z.string().optional(),
+    base64: z.string().optional(),
+    dataUri: z.string().optional(),
+    byteLength: z.number().int().optional()
+  }
 } as const
 
 export const macosClipboardWriteSchema = {
@@ -117,6 +250,31 @@ export const macosClipboardWriteSchema = {
   operation: 'write',
   shape: {
     text: z.string().describe('要写入剪贴板的文本')
+  },
+  outputShape: {
+    written: z.boolean(),
+    length: z.number().int()
+  }
+} as const
+
+export const macosClipboardWriteImageSchema = {
+  name: 'macos_clipboard_write_image',
+  description: '将本地图片文件或 Base64 图片写入 macOS 系统剪贴板',
+  operation: 'write',
+  shape: {
+    file: z.string().min(1).optional().describe('本地图片路径（与 base64 二选一）'),
+    base64: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('图片 Base64 内容（支持纯 Base64 或 data:image/...;base64,...，与 file 二选一）'),
+    mimeType: z.string().min(1).optional().describe('可选图片 MIME 类型')
+  },
+  outputShape: {
+    written: z.boolean(),
+    source: z.enum(['file', 'base64']),
+    width: z.number().int(),
+    height: z.number().int()
   }
 } as const
 
@@ -128,7 +286,29 @@ export const macosNotifySchema = {
     message: z.string().min(1).describe('通知正文'),
     title: z.string().optional().describe('通知标题'),
     subtitle: z.string().optional().describe('通知副标题'),
-    sound: z.string().optional().describe('提示音名称（如 Glass / Ping / Hero）')
+    sound: z.string().optional().describe('提示音名称（如 Glass / Ping / Hero，可用 macos_sounds_list 查询）')
+  },
+  outputShape: {
+    sent: z.boolean(),
+    title: z.string().nullable(),
+    message: z.string()
+  }
+} as const
+
+export const macosSoundsListSchema = {
+  name: 'macos_sounds_list',
+  description: '列出 macOS 系统与用户目录可用的桌面通知提示音名称列表',
+  operation: 'read',
+  shape: {},
+  outputShape: {
+    count: z.number().int(),
+    sounds: z.array(
+      z.object({
+        name: z.string(),
+        path: z.string(),
+        source: z.enum(['system', 'user'])
+      })
+    )
   }
 } as const
 
@@ -138,8 +318,31 @@ export const macosSaySchema = {
   operation: 'execute',
   shape: {
     text: z.string().min(1).describe('要朗读的文本'),
-    voice: z.string().optional().describe('语音名称（如 Tingting / Samantha）'),
+    voice: z.string().optional().describe('语音名称（如 Tingting / Samantha，可用 macos_say_voices 查询）'),
     rate: z.number().int().min(80).max(400).optional().describe('语速（词/分钟）')
+  },
+  outputShape: {
+    spoken: z.boolean(),
+    length: z.number().int()
+  }
+} as const
+
+export const macosSayVoicesSchema = {
+  name: 'macos_say_voices',
+  description: '列出 macOS 本机 say 命令可用的语音名称、语种与示例文本（支持按语种前缀筛选）',
+  operation: 'read',
+  shape: {
+    locale: z.string().optional().describe('可选语种前缀筛选，如 zh / zh_CN / en / ja')
+  },
+  outputShape: {
+    count: z.number().int(),
+    voices: z.array(
+      z.object({
+        name: z.string(),
+        locale: z.string(),
+        sample: z.string()
+      })
+    )
   }
 } as const
 
@@ -149,6 +352,10 @@ export const macosShortcutsListSchema = {
   operation: 'read',
   shape: {
     folder: z.string().optional().describe('可选筛选文件夹名')
+  },
+  outputShape: {
+    count: z.number().int(),
+    shortcuts: z.array(z.string())
   }
 } as const
 
@@ -159,6 +366,10 @@ export const macosShortcutsRunSchema = {
   shape: {
     name: z.string().min(1).describe('快捷指令名称'),
     inputText: z.string().optional().describe('可选标准输入文本')
+  },
+  outputShape: {
+    name: z.string(),
+    output: z.string()
   }
 } as const
 
@@ -168,7 +379,22 @@ export const macosFinderSelectionSchema = {
   name: 'macos_finder_selection',
   description: '获取访达（Finder）当前选中的文件或目录路径列表',
   operation: 'read',
-  shape: {}
+  shape: {},
+  outputShape: {
+    count: z.number().int(),
+    paths: z.array(z.string())
+  }
+} as const
+
+export const macosFinderCurrentFolderSchema = {
+  name: 'macos_finder_current_folder',
+  description: '获取访达（Finder）当前最前窗口所在的目录路径',
+  operation: 'read',
+  shape: {},
+  outputShape: {
+    hasWindow: z.boolean(),
+    path: z.string().nullable()
+  }
 } as const
 
 export const macosFinderRevealSchema = {
@@ -177,6 +403,10 @@ export const macosFinderRevealSchema = {
   operation: 'execute',
   shape: {
     path: z.string().min(1).describe('文件或目录路径')
+  },
+  outputShape: {
+    revealed: z.boolean(),
+    path: z.string()
   }
 } as const
 
@@ -189,6 +419,18 @@ export const macosSpotlightSearchSchema = {
     dir: z.string().optional().describe('限定搜索目录'),
     nameOnly: z.boolean().optional().describe('是否仅匹配文件名（-name），默认 false'),
     limit: z.number().int().min(1).max(200).optional().describe('返回条数上限，默认 30')
+  },
+  outputShape: {
+    total: z.number().int(),
+    count: z.number().int(),
+    files: z.array(
+      z.object({
+        path: z.string(),
+        name: z.string(),
+        size: z.number().optional(),
+        modified: z.string().optional()
+      })
+    )
   }
 } as const
 
@@ -199,6 +441,10 @@ export const macosFileMetadataSchema = {
   shape: {
     file: z.string().min(1).describe('文件路径'),
     keys: z.array(z.string().min(1)).optional().describe('可选指定元数据键列表，不传则返回全部非空属性')
+  },
+  outputShape: {
+    path: z.string(),
+    metadata: z.record(z.string(), z.string())
   }
 } as const
 
@@ -207,10 +453,20 @@ export const macosBrowserTabsSchema = {
   description: '读取 macOS 浏览器当前打开的全部标签页标题与 URL',
   operation: 'read',
   shape: {
-    browser: z
-      .enum(['Google Chrome', 'Safari', 'Arc', 'Microsoft Edge', 'Brave Browser'])
-      .optional()
-      .describe('目标浏览器，默认 Google Chrome')
+    browser: supportedBrowserEnum.optional().describe('目标浏览器，默认 Google Chrome')
+  },
+  outputShape: {
+    browser: z.string(),
+    count: z.number().int(),
+    tabs: z.array(
+      z.object({
+        windowIndex: z.number().int(),
+        tabIndex: z.number().int(),
+        title: z.string(),
+        url: z.string(),
+        active: z.boolean()
+      })
+    )
   }
 } as const
 
@@ -221,6 +477,49 @@ export const macosBrowserOpenSchema = {
   shape: {
     url: z.string().min(1).describe('要打开的 URL'),
     browser: z.string().optional().describe('可选指定浏览器名称（如 Safari / Google Chrome / Arc）')
+  },
+  outputShape: {
+    opened: z.boolean(),
+    url: z.string(),
+    browser: z.string()
+  }
+} as const
+
+export const macosBrowserActivateTabSchema = {
+  name: 'macos_browser_activate_tab',
+  description: '切换到并激活 macOS 浏览器的指定标签页（窗口与标签页序号来自 macos_browser_tabs）',
+  operation: 'execute',
+  shape: {
+    browser: supportedBrowserEnum.optional().describe('目标浏览器，默认 Google Chrome'),
+    windowIndex: z.number().int().min(1).describe('窗口序号（从 1 开始）'),
+    tabIndex: z.number().int().min(1).describe('标签页序号（从 1 开始）')
+  },
+  outputShape: {
+    activated: z.boolean(),
+    browser: z.string(),
+    windowIndex: z.number().int(),
+    tabIndex: z.number().int(),
+    title: z.string(),
+    url: z.string()
+  }
+} as const
+
+export const macosBrowserCloseTabSchema = {
+  name: 'macos_browser_close_tab',
+  description: '关闭 macOS 浏览器的指定标签页（窗口与标签页序号来自 macos_browser_tabs）',
+  operation: 'execute',
+  shape: {
+    browser: supportedBrowserEnum.optional().describe('目标浏览器，默认 Google Chrome'),
+    windowIndex: z.number().int().min(1).describe('窗口序号（从 1 开始）'),
+    tabIndex: z.number().int().min(1).describe('标签页序号（从 1 开始）')
+  },
+  outputShape: {
+    closed: z.boolean(),
+    browser: z.string(),
+    windowIndex: z.number().int(),
+    tabIndex: z.number().int(),
+    title: z.string(),
+    url: z.string()
   }
 } as const
 
@@ -234,6 +533,11 @@ export const macosImageInfoSchema = {
     file: z.string().min(1).optional().describe('本地图片文件路径（与 base64 二选一）'),
     base64: z.string().min(1).optional().describe('图片 Base64 内容（支持纯 Base64 或 Data URI，与 file 二选一）'),
     mimeType: z.string().min(1).optional().describe('可选图片 MIME 类型')
+  },
+  outputShape: {
+    path: z.string().optional(),
+    source: z.literal('base64').optional(),
+    info: z.record(z.string(), z.union([z.string(), z.number()]))
   }
 } as const
 
@@ -254,7 +558,17 @@ export const macosImageConvertSchema = {
     width: z.number().int().min(16).max(16384).optional().describe('目标宽度（像素）'),
     height: z.number().int().min(16).max(16384).optional().describe('目标高度（像素）'),
     quality: z.number().int().min(1).max(100).optional().describe('JPEG/HEIC 压缩质量（1-100）'),
-    returnBase64: z.boolean().optional().describe('是否在结果中返回转换后的 base64 与 dataUri')
+    returnBase64: z.boolean().optional().describe('是否在结果中返回转换后的 base64 与 dataUri'),
+    returnImage: z.boolean().optional().describe('是否以 MCP 原生 image 内容块返回转换后的图片')
+  },
+  outputShape: {
+    source: z.string(),
+    output: z.string().nullable(),
+    format: z.string(),
+    mimeType: z.string().optional(),
+    base64: z.string().optional(),
+    dataUri: z.string().optional(),
+    byteLength: z.number().int().optional()
   }
 } as const
 
@@ -266,6 +580,11 @@ export const macosDocConvertSchema = {
     file: z.string().min(1).describe('源文档路径'),
     format: z.enum(['txt', 'html', 'rtf', 'rtfd', 'doc', 'docx', 'wordml', 'odt', 'webarchive']).describe('目标格式'),
     dest: z.string().optional().describe('输出路径，默认同目录同名替换后缀')
+  },
+  outputShape: {
+    source: z.string(),
+    output: z.string(),
+    format: z.string()
   }
 } as const
 
@@ -276,22 +595,82 @@ export const macosQuicklookThumbnailSchema = {
   shape: {
     file: z.string().min(1).describe('源文件路径'),
     outputDir: z.string().optional().describe('缩略图输出目录，默认源文件所在目录'),
-    size: z.number().int().min(64).max(2048).optional().describe('缩略图尺寸（像素），默认 512')
+    size: z.number().int().min(64).max(2048).optional().describe('缩略图尺寸（像素），默认 512'),
+    returnImage: z.boolean().optional().describe('是否以 MCP 原生 image 内容块返回缩略图')
+  },
+  outputShape: {
+    source: z.string(),
+    thumbnail: z.string(),
+    exists: z.boolean()
   }
 } as const
 
-// -------------------- 截屏 / 窗口 / 应用 / 系统状态 --------------------
+// -------------------- 截屏 / 显示器 / 窗口 / 应用 / 系统状态 --------------------
 
 export const macosScreenshotSchema = {
   name: 'macos_screenshot',
-  description: '静默截取 macOS 屏幕并保存为 PNG（需屏幕录制权限），可选顺带执行 Vision OCR 或返回 Base64',
+  description:
+    '静默截取 macOS 屏幕、指定区域或指定应用窗口并保存为 PNG（需屏幕录制权限），可选缩放、Vision OCR、返回 Base64 或 MCP 原生图片块',
   operation: 'write',
   shape: {
     dest: z.string().optional().describe('保存路径，默认保存到系统临时目录'),
-    display: z.number().int().min(1).max(8).optional().describe('指定显示器编号（1 为主屏）'),
+    display: z
+      .number()
+      .int()
+      .min(1)
+      .max(8)
+      .optional()
+      .describe('指定显示器编号（1 为主屏，可用 macos_displays_list 查询）'),
+    region: z
+      .object({
+        x: z.number().int(),
+        y: z.number().int(),
+        width: z.number().int().min(1),
+        height: z.number().int().min(1)
+      })
+      .optional()
+      .describe('按屏幕坐标区域截屏（x, y, width, height）'),
+    windowApp: z.string().min(1).optional().describe('按应用窗口截屏时的应用名称（如 Google Chrome / Safari）'),
+    windowTitle: z.string().optional().describe('配合 windowApp 使用，可选窗口标题关键词'),
+    maxDimension: z
+      .number()
+      .int()
+      .min(64)
+      .max(8192)
+      .optional()
+      .describe('等比缩放最大边长（像素），默认返回内联图片时自动缩放至 1920'),
     ocr: z.boolean().optional().describe('截屏后是否立即执行 Vision OCR 并返回识别文本'),
     languages: z.array(z.string().min(1)).optional().describe('启用 ocr 时的识别语言列表'),
-    returnBase64: z.boolean().optional().describe('是否在结果中返回截屏 PNG 的 base64 与 dataUri')
+    returnBase64: z.boolean().optional().describe('是否在 JSON 结果中返回截屏 PNG 的 base64 与 dataUri'),
+    returnImage: z.boolean().optional().describe('是否以 MCP 原生 image 内容块返回截屏图片（推荐多模态客户端使用）')
+  },
+  outputShape: {
+    path: z.string().nullable(),
+    ocr: ocrImageOutputSchema.optional(),
+    mimeType: z.string().optional(),
+    base64: z.string().optional(),
+    dataUri: z.string().optional(),
+    byteLength: z.number().int().optional()
+  }
+} as const
+
+export const macosDisplaysListSchema = {
+  name: 'macos_displays_list',
+  description: '列出所有已连接 macOS 显示器的编号、名称、缩放倍率及屏幕坐标系边界',
+  operation: 'read',
+  shape: {},
+  outputShape: {
+    count: z.number().int(),
+    displays: z.array(
+      z.object({
+        index: z.number().int(),
+        name: z.string(),
+        isMain: z.boolean(),
+        scale: z.number(),
+        frame: displayRectOutputSchema,
+        visibleFrame: displayRectOutputSchema
+      })
+    )
   }
 } as const
 
@@ -299,7 +678,38 @@ export const macosAppsListSchema = {
   name: 'macos_apps_list',
   description: '列出当前正在运行的 macOS 前台应用及当前活跃应用',
   operation: 'read',
-  shape: {}
+  shape: {},
+  outputShape: {
+    count: z.number().int(),
+    apps: z.array(
+      z.object({
+        name: z.string(),
+        bundleId: z.string(),
+        frontmost: z.boolean(),
+        visible: z.boolean()
+      })
+    )
+  }
+} as const
+
+export const macosAppsInstalledSchema = {
+  name: 'macos_apps_installed',
+  description: '列出本机已安装的 macOS 应用程序名称与路径（支持按名称关键词过滤）',
+  operation: 'read',
+  shape: {
+    query: z.string().optional().describe('可选应用名称或路径关键词'),
+    limit: z.number().int().min(1).max(200).optional().describe('返回条数上限，默认 50')
+  },
+  outputShape: {
+    total: z.number().int(),
+    count: z.number().int(),
+    apps: z.array(
+      z.object({
+        name: z.string(),
+        path: z.string()
+      })
+    )
+  }
 } as const
 
 export const macosAppOpenSchema = {
@@ -309,6 +719,25 @@ export const macosAppOpenSchema = {
   shape: {
     app: z.string().min(1).describe('应用名称（如 Safari / Finder / Visual Studio Code）'),
     target: z.string().optional().describe('可选要打开的文件或目录路径')
+  },
+  outputShape: {
+    opened: z.boolean(),
+    app: z.string(),
+    target: z.string().nullable()
+  }
+} as const
+
+export const macosAppQuitSchema = {
+  name: 'macos_app_quit',
+  description: '优雅退出指定的 macOS 应用程序',
+  operation: 'execute',
+  shape: {
+    app: z.string().min(1).describe('要退出的应用名称（如 Safari / Preview）')
+  },
+  outputShape: {
+    quit: z.boolean(),
+    app: z.string(),
+    wasRunning: z.boolean()
   }
 } as const
 
@@ -318,6 +747,45 @@ export const macosWindowsListSchema = {
   operation: 'read',
   shape: {
     app: z.string().optional().describe('可选仅查询指定应用的窗口')
+  },
+  outputShape: {
+    count: z.number().int(),
+    windows: z.array(
+      z.object({
+        app: z.string(),
+        title: z.string(),
+        x: z.number(),
+        y: z.number(),
+        width: z.number(),
+        height: z.number()
+      })
+    )
+  }
+} as const
+
+export const macosWindowManageSchema = {
+  name: 'macos_window_manage',
+  description: '管理指定应用的窗口（聚焦、移动/调整大小、左右分屏、最大化、居中、最小化，需辅助功能权限）',
+  operation: 'execute',
+  shape: {
+    app: z.string().min(1).describe('目标应用名称（如 Google Chrome / Visual Studio Code）'),
+    action: z
+      .enum(['focus', 'move_resize', 'tile_left', 'tile_right', 'maximize', 'center', 'minimize'])
+      .describe('窗口操作类型'),
+    titleContains: z.string().optional().describe('可选窗口标题关键词（不传默认匹配该应用第一个窗口）'),
+    x: z.number().int().optional().describe('move_resize 时的目标 X 坐标'),
+    y: z.number().int().optional().describe('move_resize 时的目标 Y 坐标'),
+    width: z.number().int().min(100).optional().describe('move_resize 时的目标宽度'),
+    height: z.number().int().min(100).optional().describe('move_resize 时的目标高度')
+  },
+  outputShape: {
+    app: z.string(),
+    title: z.string(),
+    action: z.enum(['focus', 'move_resize', 'tile_left', 'tile_right', 'maximize', 'center', 'minimize']),
+    x: z.number(),
+    y: z.number(),
+    width: z.number(),
+    height: z.number()
   }
 } as const
 
@@ -325,7 +793,14 @@ export const macosSystemStatusSchema = {
   name: 'macos_system_status',
   description: '查看 macOS 版本、电池电量与电源状态、系统音量/静音及深浅色模式',
   operation: 'read',
-  shape: {}
+  shape: {},
+  outputShape: {
+    os: z.record(z.string(), z.string()),
+    battery: z.string(),
+    outputVolume: z.number().optional(),
+    outputMuted: z.boolean().optional(),
+    darkMode: z.boolean().optional()
+  }
 } as const
 
 export const macosSetVolumeSchema = {
@@ -335,6 +810,11 @@ export const macosSetVolumeSchema = {
   shape: {
     volume: z.number().int().min(0).max(100).optional().describe('输出音量 0-100'),
     muted: z.boolean().optional().describe('是否静音')
+  },
+  outputShape: {
+    updated: z.boolean(),
+    volume: z.number().nullable(),
+    muted: z.boolean().nullable()
   }
 } as const
 
@@ -344,34 +824,49 @@ export const macosSetAppearanceSchema = {
   operation: 'write',
   shape: {
     mode: z.enum(['dark', 'light', 'toggle']).describe('dark（深色）、light（浅色）或 toggle（切换）')
+  },
+  outputShape: {
+    darkMode: z.boolean()
   }
 } as const
 
 export const macosToolsSchema = [
   macosOcrImageSchema,
+  macosOcrLanguagesSchema,
   macosOcrPdfSchema,
   macosDetectBarcodesSchema,
   macosDetectLanguageSchema,
   macosClipboardReadSchema,
+  macosClipboardReadImageSchema,
   macosClipboardWriteSchema,
+  macosClipboardWriteImageSchema,
   macosNotifySchema,
+  macosSoundsListSchema,
   macosSaySchema,
+  macosSayVoicesSchema,
   macosShortcutsListSchema,
   macosShortcutsRunSchema,
   macosFinderSelectionSchema,
+  macosFinderCurrentFolderSchema,
   macosFinderRevealSchema,
   macosSpotlightSearchSchema,
   macosFileMetadataSchema,
   macosBrowserTabsSchema,
   macosBrowserOpenSchema,
+  macosBrowserActivateTabSchema,
+  macosBrowserCloseTabSchema,
   macosImageInfoSchema,
   macosImageConvertSchema,
   macosDocConvertSchema,
   macosQuicklookThumbnailSchema,
   macosScreenshotSchema,
+  macosDisplaysListSchema,
   macosAppsListSchema,
+  macosAppsInstalledSchema,
   macosAppOpenSchema,
+  macosAppQuitSchema,
   macosWindowsListSchema,
+  macosWindowManageSchema,
   macosSystemStatusSchema,
   macosSetVolumeSchema,
   macosSetAppearanceSchema
@@ -379,29 +874,41 @@ export const macosToolsSchema = [
 
 export const macosToolMap = {
   macos_ocr_image: { schema: macosOcrImageSchema, handler: macosOcrImage },
+  macos_ocr_languages: { schema: macosOcrLanguagesSchema, handler: macosOcrLanguages },
   macos_ocr_pdf: { schema: macosOcrPdfSchema, handler: macosOcrPdf },
   macos_detect_barcodes: { schema: macosDetectBarcodesSchema, handler: macosDetectBarcodes },
   macos_detect_language: { schema: macosDetectLanguageSchema, handler: macosDetectLanguage },
   macos_clipboard_read: { schema: macosClipboardReadSchema, handler: macosClipboardRead },
+  macos_clipboard_read_image: { schema: macosClipboardReadImageSchema, handler: macosClipboardReadImage },
   macos_clipboard_write: { schema: macosClipboardWriteSchema, handler: macosClipboardWrite },
+  macos_clipboard_write_image: { schema: macosClipboardWriteImageSchema, handler: macosClipboardWriteImage },
   macos_notify: { schema: macosNotifySchema, handler: macosNotify },
+  macos_sounds_list: { schema: macosSoundsListSchema, handler: macosSoundsList },
   macos_say: { schema: macosSaySchema, handler: macosSay },
+  macos_say_voices: { schema: macosSayVoicesSchema, handler: macosSayVoices },
   macos_shortcuts_list: { schema: macosShortcutsListSchema, handler: macosShortcutsList },
   macos_shortcuts_run: { schema: macosShortcutsRunSchema, handler: macosShortcutsRun },
   macos_finder_selection: { schema: macosFinderSelectionSchema, handler: macosFinderSelection },
+  macos_finder_current_folder: { schema: macosFinderCurrentFolderSchema, handler: macosFinderCurrentFolder },
   macos_finder_reveal: { schema: macosFinderRevealSchema, handler: macosFinderReveal },
   macos_spotlight_search: { schema: macosSpotlightSearchSchema, handler: macosSpotlightSearch },
   macos_file_metadata: { schema: macosFileMetadataSchema, handler: macosFileMetadata },
   macos_browser_tabs: { schema: macosBrowserTabsSchema, handler: macosBrowserTabs },
   macos_browser_open: { schema: macosBrowserOpenSchema, handler: macosBrowserOpen },
+  macos_browser_activate_tab: { schema: macosBrowserActivateTabSchema, handler: macosBrowserActivateTab },
+  macos_browser_close_tab: { schema: macosBrowserCloseTabSchema, handler: macosBrowserCloseTab },
   macos_image_info: { schema: macosImageInfoSchema, handler: macosImageInfo },
   macos_image_convert: { schema: macosImageConvertSchema, handler: macosImageConvert },
   macos_doc_convert: { schema: macosDocConvertSchema, handler: macosDocConvert },
   macos_quicklook_thumbnail: { schema: macosQuicklookThumbnailSchema, handler: macosQuicklookThumbnail },
   macos_screenshot: { schema: macosScreenshotSchema, handler: macosScreenshot },
+  macos_displays_list: { schema: macosDisplaysListSchema, handler: macosDisplaysList },
   macos_apps_list: { schema: macosAppsListSchema, handler: macosAppsList },
+  macos_apps_installed: { schema: macosAppsInstalledSchema, handler: macosAppsInstalled },
   macos_app_open: { schema: macosAppOpenSchema, handler: macosAppOpen },
+  macos_app_quit: { schema: macosAppQuitSchema, handler: macosAppQuit },
   macos_windows_list: { schema: macosWindowsListSchema, handler: macosWindowsList },
+  macos_window_manage: { schema: macosWindowManageSchema, handler: macosWindowManage },
   macos_system_status: { schema: macosSystemStatusSchema, handler: macosSystemStatus },
   macos_set_volume: { schema: macosSetVolumeSchema, handler: macosSetVolume },
   macos_set_appearance: { schema: macosSetAppearanceSchema, handler: macosSetAppearance }

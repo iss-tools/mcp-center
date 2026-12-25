@@ -1,5 +1,3 @@
-import type { EndpointAuthConfig } from './auth.js'
-
 /**
  * 上游 MCP 注册项。
  *
@@ -66,8 +64,6 @@ export interface ServerEntry {
   headers?: Record<string, string>
   /** http / sse：结构化上游认证配置（Bearer / API Key / Basic / OAuth 2.1）。 */
   auth?: UpstreamAuth
-  /** 该 MCP 自带 HTTP 出口（`/mcp/<id>`）的认证策略；省略时默认 `local-open` + `allowOAuth: true`。 */
-  exitAuth?: EndpointAuthConfig
   tools?: ServerToolFilter
   tags?: string[]
   /** 单次连接与调用超时（ms）；未配置时沿用系统设置中的 MCP 默认超时。 */

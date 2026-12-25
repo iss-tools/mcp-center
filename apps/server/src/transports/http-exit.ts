@@ -4,6 +4,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { effectiveEndpointAuth, principalAllowsEndpoint, type AuthPrincipal } from '@iss-ai/mcp-center-shared'
 import type { CenterRuntime } from '@iss-ai/mcp-center-core'
+import { extractRequestToken, resolveRequestPrincipal } from '../auth.js'
 import { createGatewayServer, notifyToolListChanged } from '../mcp/gateway-server.js'
 import type { McpOAuthServer } from '../oauth/server.js'
 
@@ -20,24 +21,12 @@ function isLocalHttpRequest(req: http.IncomingMessage): boolean {
   return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1'
 }
 
-function extractBearerToken(req: http.IncomingMessage): string | null {
-  const auth = req.headers.authorization
-  if (typeof auth === 'string') {
-    const match = /^Bearer\s+(.+)$/i.exec(auth.trim())
-    if (match?.[1]?.trim()) return match[1].trim()
-  }
-  const apiKeyHeader = req.headers['x-api-key']
-  if (typeof apiKeyHeader === 'string' && apiKeyHeader.trim()) {
-    return apiKeyHeader.trim()
-  }
-  return null
-}
-
 interface ExitSession {
   endpointId: string
   transport: StreamableHTTPServerTransport
   server: Server
   principal?: AuthPrincipal
+  setPrincipal: (next: AuthPrincipal | undefined) => void
   lastActiveAt: number
 }
 
@@ -81,23 +70,6 @@ export class HttpExits {
     return { sessions: this.sessions.size }
   }
 
-  private resolvePrincipal(token: string, allowOAuth: boolean): AuthPrincipal | null {
-    if (token.startsWith('mco_')) {
-      if (!allowOAuth || !this.oauth) return null
-      return this.oauth.verifyAccessToken(token)
-    }
-    const key = this.runtime.verifyApiKey(token)
-    if (!key) return null
-    return {
-      kind: 'api-key',
-      id: key.id,
-      name: key.name,
-      scopes: key.scopes,
-      ...(key.endpoints ? { endpoints: key.endpoints } : {}),
-      ...(key.tools ? { tools: key.tools } : {})
-    }
-  }
-
   private authenticate(
     req: http.IncomingMessage,
     res: http.ServerResponse,
@@ -107,14 +79,14 @@ export class HttpExits {
   ): { ok: true; principal?: AuthPrincipal } | { ok: false } {
     const endpoint = this.runtime.endpointById(endpointId)
     if (!endpoint) return { ok: false }
-    const authCfg = effectiveEndpointAuth(endpoint)
+    const authCfg = effectiveEndpointAuth(this.runtime.config?.defaultExitAuth)
     const allowOAuth = authCfg.allowOAuth !== false
-    const token = extractBearerToken(req)
+    const token = extractRequestToken(req)
     const requireAuth = authCfg.mode === 'required' || (authCfg.mode === 'local-open' && !local)
 
     let principal: AuthPrincipal | undefined
     if (token) {
-      const resolved = this.resolvePrincipal(token, allowOAuth)
+      const resolved = resolveRequestPrincipal(this.runtime, this.oauth, token, allowOAuth)
       if (!resolved) {
         if (requireAuth || authCfg.mode !== 'none') {
           this.replyUnauthorized(res, endpointId, allowOAuth, baseOrigin, '无效、已过期或已吊销的访问凭证')
@@ -197,6 +169,8 @@ export class HttpExits {
           this.reply(res, 403, { error: '会话凭证不匹配，请重新初始化会话' })
           return true
         }
+        existing.principal = authResult.principal
+        existing.setPrincipal(authResult.principal)
         existing.lastActiveAt = Date.now()
         await existing.transport.handleRequest(req, res)
         return true
@@ -226,13 +200,14 @@ export class HttpExits {
     const queryWorkspace = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('workspace')?.trim() ?? ''
     const initialWorkspace = local ? headerWorkspace || queryWorkspace : ''
 
-    // 传 getter 而不是快照：会话可能活过一条新 MCP 的注册，`sources: '*'` 要跟着目录变。
+    // 传 getter 而不是快照：会话可能活过新 MCP 注册或凭证权限编辑，视图与 principal 都实时生效。
     let initializedId: string | undefined
+    let currentPrincipal = authResult.principal
     const server = createGatewayServer(this.runtime, () => this.runtime.viewOf(endpointId), {
       clientSource: local ? 'local' : 'remote',
       sessionId: () => transport.sessionId ?? initializedId,
       initialRoots: initialWorkspace ? [initialWorkspace] : undefined,
-      principal: authResult.principal
+      principal: () => currentPrincipal
     })
     // 闭包在 initialize 处理时才执行，那时 transport 自身已构造完成。
     const transport = new StreamableHTTPServerTransport({
@@ -243,7 +218,10 @@ export class HttpExits {
           endpointId,
           transport,
           server,
-          principal: authResult.principal,
+          principal: currentPrincipal,
+          setPrincipal: (next) => {
+            currentPrincipal = next
+          },
           lastActiveAt: Date.now()
         })
       }

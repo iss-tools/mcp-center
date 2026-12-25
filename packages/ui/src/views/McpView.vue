@@ -218,18 +218,6 @@ onBeforeUnmount(() => {
               <code class="mono rounded bg-secondary/70 px-1.5 py-0.5 text-[10px] text-muted-foreground">
                 /mcp/{{ entry.id }}
               </code>
-              <span
-                v-if="entry.exitAuth?.mode === 'required'"
-                class="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] text-amber-700"
-              >
-                {{ t('groups.auth.requiredBadge') }}
-              </span>
-              <span
-                v-else-if="entry.exitAuth?.mode === 'none'"
-                class="rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] text-rose-700"
-              >
-                {{ t('groups.auth.noneBadge') }}
-              </span>
               <span class="rounded-full border px-2 py-0.5 text-[10px]" :class="serverStatusTone(entry.state?.status)">
                 {{ serverStatusText(t, entry.state?.status) }}
               </span>

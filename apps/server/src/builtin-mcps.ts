@@ -1,13 +1,19 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { moveToTrashAsync, type McpPackage } from '@iss-ai/mcp-center-core'
+import { moveToTrashAsync, type McpDeps, type McpPackage } from '@iss-ai/mcp-center-core'
 import { adaptToolMap, authorizePath, fail, realPathFor, resolvePath, shellQuote } from '@iss-ai/mcp-center-mcp-kit'
 import { fsToolMap, type FsContext } from '@iss-ai/mcp-center-mcp-files'
 import { gitToolMap, type GitContext } from '@iss-ai/mcp-center-mcp-git'
 import { shellToolMap, type ShellContext } from '@iss-ai/mcp-center-mcp-shell'
 import { webToolMap, type WebContext } from '@iss-ai/mcp-center-mcp-search'
+import { centerHome } from '@iss-ai/mcp-center-shared/node'
+import { translateToolMap, type TranslateContext } from '@iss-ai/mcp-center-mcp-translate'
+import { createEdgeTtsEngine, ttsToolMap, type EdgeTtsEngine, type TtsContext } from '@iss-ai/mcp-center-mcp-tts'
+import { barcodeToolMap, type BarcodeContext } from '@iss-ai/mcp-center-mcp-barcode'
 import { appleToolMap, type AppleContext } from '@iss-ai/mcp-center-mcp-apple'
 import { macosToolMap, type MacOsContext } from '@iss-ai/mcp-center-mcp-macos'
+import { proxyFetch } from './proxied-fetch.js'
+import { getSharedTranslator } from './translate.js'
 
 const FS_ACTION_LABELS: Record<string, string> = {
   fs_list: '操作',
@@ -304,15 +310,360 @@ export const shellMcp: McpPackage = adaptToolMap<ShellContext>(shellToolMap, {
   }
 })
 
+function extractFirstPathArg(args: Record<string, unknown>, keys: string[]): string | undefined {
+  for (const key of keys) {
+    const val = args[key]
+    if (typeof val === 'string' && val.trim().length > 0) {
+      return val.trim()
+    }
+  }
+  return undefined
+}
+
+function buildSearchAuthCommand(toolName: string, args: Record<string, unknown>): string {
+  if (toolName === 'web_search') {
+    const q = typeof args.query === 'string' ? args.query.trim() : ''
+    return q ? `web_search ${shellQuote(q)}` : 'web_search'
+  }
+  if (toolName === 'web_fetch') {
+    const urls = Array.isArray(args.urls)
+      ? args.urls.filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+      : []
+    return urls.length > 0 ? `web_fetch ${urls.map((u) => shellQuote(u.trim())).join(' ')}` : 'web_fetch'
+  }
+  return toolName
+}
+
+function buildMacOsAuthCommand(toolName: string, args: Record<string, unknown>, targetPath?: string): string {
+  if (toolName === 'macos_shortcuts_run' && typeof args.name === 'string') {
+    return `shortcuts run ${shellQuote(args.name.trim())}`
+  }
+  if (toolName === 'macos_browser_open' && typeof args.url === 'string') {
+    return `open ${shellQuote(args.url.trim())}`
+  }
+  if (toolName === 'macos_app_open' && typeof args.app === 'string') {
+    const parts = ['open -a', shellQuote(args.app.trim())]
+    if (typeof args.target === 'string' && args.target.trim()) parts.push(shellQuote(args.target.trim()))
+    return parts.join(' ')
+  }
+  if (toolName === 'macos_app_quit' && typeof args.app === 'string') {
+    return `quit ${shellQuote(args.app.trim())}`
+  }
+  return targetPath ? `${toolName} ${shellQuote(targetPath)}` : toolName
+}
+
 export const searchMcp: McpPackage = adaptToolMap<WebContext>(webToolMap, {
   id: 'search',
   name: '网页搜索工具集',
   description: '多引擎联网搜索与网页正文提取，支持免 Key 开箱即用与自动降级',
+  guardFields: ['operation', 'command'],
   createContext: (deps) => ({
     env: deps.env?.(),
     timeoutMs: deps.shellTimeoutMs(),
     maxOutputChars: deps.maxOutputChars()
-  })
+  }),
+  async beforeExecute(toolName, schema, args, deps) {
+    await deps.authorize({
+      operation: schema.operation,
+      cwd: deps.workspace(),
+      command: buildSearchAuthCommand(toolName, args),
+      tool: toolName,
+      serverId: deps.serverId
+    })
+  }
+})
+
+function buildTranslateAuthCommand(toolName: string, args: Record<string, unknown>): string {
+  const targetLang = typeof args.targetLang === 'string' && args.targetLang.trim() ? args.targetLang.trim() : ''
+  return targetLang ? `${toolName} ${shellQuote(targetLang)}` : toolName
+}
+
+export const translateMcp: McpPackage = adaptToolMap<TranslateContext>(translateToolMap, {
+  id: 'translate',
+  name: '翻译工具集',
+  description: '免 Key 多引擎文本与批量翻译、语种检测与语言清单，支持 Google / Edge 自动降级与本地缓存',
+  guardFields: ['operation', 'command'],
+  createContext: () => ({
+    translator: getSharedTranslator()
+  }),
+  async beforeExecute(toolName, schema, args, deps) {
+    await deps.authorize({
+      operation: schema.operation,
+      cwd: deps.workspace(),
+      command: buildTranslateAuthCommand(toolName, args),
+      tool: toolName,
+      serverId: deps.serverId
+    })
+  }
+})
+
+let sharedServerTtsEngine: EdgeTtsEngine | null = null
+let sharedServerTtsCacheFile: string | null = null
+
+function getSharedServerTtsEngine(): EdgeTtsEngine {
+  const cacheFile = path.join(centerHome(), 'cache', 'edge-tts-voices.json')
+  if (!sharedServerTtsEngine || sharedServerTtsCacheFile !== cacheFile) {
+    sharedServerTtsCacheFile = cacheFile
+    sharedServerTtsEngine = createEdgeTtsEngine({
+      fetchImpl: proxyFetch,
+      voiceCacheFile: cacheFile
+    })
+  }
+  return sharedServerTtsEngine
+}
+
+function collectTtsWritePaths(args: Record<string, unknown>): string[] {
+  const out: string[] = []
+  for (const key of ['outputPath', 'outputDir', 'subtitlePath', 'mergedOutputPath', 'mergedSubtitlePath']) {
+    const val = args[key]
+    if (typeof val === 'string' && val.trim().length > 0) out.push(val.trim())
+  }
+  if (Array.isArray(args.items)) {
+    for (const item of args.items) {
+      if (!item || typeof item !== 'object') continue
+      for (const key of ['outputPath', 'subtitlePath']) {
+        const val = (item as Record<string, unknown>)[key]
+        if (typeof val === 'string' && val.trim().length > 0) out.push(val.trim())
+      }
+    }
+  }
+  return out
+}
+
+export const ttsMcp: McpPackage = adaptToolMap<TtsContext>(ttsToolMap, {
+  id: 'tts',
+  name: '语音合成工具集',
+  description: '免 Key Edge TTS 完整神经发音人过滤、语速语调控制、单条/批量音频合成与 SRT 字幕双向配音',
+  guardFields: ['operation', 'command', 'path'],
+  createContext: (deps) => ({
+    workspace: deps.workspace(),
+    engine: getSharedServerTtsEngine(),
+    timeoutMs: deps.shellTimeoutMs()
+  }),
+  async beforeExecute(toolName, schema, args, deps) {
+    const workspace = deps.workspace()
+    const readPath = extractFirstPathArg(args, ['srtPath'])
+    const writePaths = Array.from(new Set(collectTtsWritePaths(args).map((p) => realPathFor(p, workspace))))
+
+    if (readPath) {
+      const resolvedRead = realPathFor(readPath, workspace)
+      await deps.authorize({
+        operation: 'read',
+        cwd: workspace,
+        command: `${toolName} ${shellQuote(resolvedRead)}`,
+        targetPath: resolvedRead,
+        tool: toolName,
+        serverId: deps.serverId
+      })
+    }
+
+    if (writePaths.length > 0) {
+      for (const targetPath of writePaths) {
+        await deps.authorize({
+          operation: 'write',
+          cwd: workspace,
+          command: `${toolName} ${shellQuote(targetPath)}`,
+          targetPath,
+          tool: toolName,
+          serverId: deps.serverId
+        })
+      }
+      return
+    }
+
+    if (!readPath) {
+      await deps.authorize({
+        operation: schema.operation,
+        cwd: workspace,
+        command: toolName,
+        tool: toolName,
+        serverId: deps.serverId
+      })
+    }
+  },
+  formatResult: formatMcpResultWithImage
+})
+
+function tryRegisterTempFile(
+  deps: McpDeps | undefined,
+  record: Record<string, unknown>,
+  img?: { data: string; mimeType: string }
+): void {
+  const store = deps?.tempFiles
+  if (!store || !store.enabled) return
+  try {
+    const candidatePath = ['outputPath', 'printSheetPath', 'mergedOutputPath', 'file']
+      .map((key) => record[key])
+      .find((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    if (candidatePath) {
+      const registered = store.registerExistingFile(candidatePath, { bucket: 'artifacts' })
+      record.fileId = registered.fileId
+      record.downloadUrl = registered.downloadUrl
+      record.expiresAt = registered.expiresAt
+    } else if (img) {
+      const saved = store.saveArtifact({
+        data: Buffer.from(img.data, 'base64'),
+        mimeType: img.mimeType
+      })
+      record.fileId = saved.fileId
+      record.downloadUrl = saved.downloadUrl
+      record.expiresAt = saved.expiresAt
+    }
+
+    // 批量导出结果（如 barcode / tts 批量制码/配音）逐项登记临时下载链接
+    for (const listKey of ['files', 'results'] as const) {
+      const list = record[listKey]
+      if (!Array.isArray(list)) continue
+      for (const item of list) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+        const row = item as Record<string, unknown>
+        if (typeof row.fileId === 'string' && typeof row.downloadUrl === 'string') continue
+        const itemPath = ['outputPath', 'file', 'path']
+          .map((key) => row[key])
+          .find((value): value is string => typeof value === 'string' && value.trim().length > 0)
+        if (!itemPath) continue
+        try {
+          const registered = store.registerExistingFile(itemPath, { bucket: 'artifacts' })
+          row.fileId = registered.fileId
+          row.downloadUrl = registered.downloadUrl
+          row.expiresAt = registered.expiresAt
+        } catch (err) {
+          deps?.log?.({
+            level: 'warn',
+            tool: 'temp-files',
+            serverId: deps.serverId,
+            operation: 'write',
+            message: `批量产物登记临时下载失败（${itemPath}）：${err instanceof Error ? err.message : String(err)}`
+          })
+        }
+      }
+    }
+  } catch (err) {
+    // 临时文件登记失败不影响主工具返回值，但记录告警便于排查
+    deps?.log?.({
+      level: 'warn',
+      tool: 'temp-files',
+      serverId: deps.serverId,
+      operation: 'write',
+      message: `产物登记临时下载失败：${err instanceof Error ? err.message : String(err)}`
+    })
+  }
+}
+
+function formatMcpResultWithImage(result: unknown, deps?: McpDeps) {
+  if (result && typeof result === 'object' && !Array.isArray(result)) {
+    const record = result as Record<string, unknown>
+    if ('__mcpImage' in record) {
+      const img = record.__mcpImage as { data?: unknown; mimeType?: unknown } | undefined
+      if (img && typeof img.data === 'string' && typeof img.mimeType === 'string') {
+        const rest = { ...record }
+        delete rest.__mcpImage
+        tryRegisterTempFile(deps, rest, { data: img.data, mimeType: img.mimeType })
+        return {
+          content: [
+            { type: 'text' as const, text: JSON.stringify(rest, null, 2) },
+            { type: 'image' as const, data: img.data, mimeType: img.mimeType }
+          ],
+          structuredContent: rest
+        }
+      }
+    }
+    const rest = { ...record }
+    tryRegisterTempFile(deps, rest)
+    return {
+      content: [{ type: 'text' as const, text: JSON.stringify(rest, null, 2) }],
+      structuredContent: rest
+    }
+  }
+  return {
+    content: [
+      {
+        type: 'text' as const,
+        text: typeof result === 'string' ? result : JSON.stringify(result, null, 2)
+      }
+    ]
+  }
+}
+
+function collectBarcodeReadPaths(args: Record<string, unknown>): string[] {
+  const out: string[] = []
+  for (const key of ['imagePath', 'dir']) {
+    const val = args[key]
+    if (typeof val === 'string' && val.trim().length > 0) out.push(val.trim())
+  }
+  if (Array.isArray(args.imagePaths)) {
+    for (const p of args.imagePaths) {
+      if (typeof p === 'string' && p.trim().length > 0) out.push(p.trim())
+    }
+  }
+  return out
+}
+
+function collectBarcodeWritePaths(args: Record<string, unknown>): string[] {
+  const out: string[] = []
+  for (const key of ['outputPath', 'outputDir', 'printSheetPath']) {
+    const val = args[key]
+    if (typeof val === 'string' && val.trim().length > 0) out.push(val.trim())
+  }
+  if (Array.isArray(args.items)) {
+    for (const item of args.items) {
+      if (!item || typeof item !== 'object') continue
+      const val = (item as Record<string, unknown>).outputPath
+      if (typeof val === 'string' && val.trim().length > 0) out.push(val.trim())
+    }
+  }
+  return out
+}
+
+export const barcodeMcp: McpPackage = adaptToolMap<BarcodeContext>(barcodeToolMap, {
+  id: 'barcode',
+  name: '条码与二维码工具集',
+  description: '离线二维码与 13 种 1D/2D 条码生成、图像扫码识别、Wi-Fi/名片/TOTP 载荷构建、批量制码与校验位计算',
+  guardFields: ['operation', 'command', 'path'],
+  createContext: (deps) => ({
+    workspace: deps.workspace()
+  }),
+  async beforeExecute(toolName, schema, args, deps) {
+    const workspace = deps.workspace()
+    const readPaths = Array.from(new Set(collectBarcodeReadPaths(args).map((p) => realPathFor(p, workspace))))
+    const writePaths = Array.from(new Set(collectBarcodeWritePaths(args).map((p) => realPathFor(p, workspace))))
+
+    for (const targetPath of readPaths) {
+      await deps.authorize({
+        operation: 'read',
+        cwd: workspace,
+        command: `${toolName} ${shellQuote(targetPath)}`,
+        targetPath,
+        tool: toolName,
+        serverId: deps.serverId
+      })
+    }
+
+    if (writePaths.length > 0) {
+      for (const targetPath of writePaths) {
+        await deps.authorize({
+          operation: 'write',
+          cwd: workspace,
+          command: `${toolName} ${shellQuote(targetPath)}`,
+          targetPath,
+          tool: toolName,
+          serverId: deps.serverId
+        })
+      }
+      return
+    }
+
+    if (readPaths.length === 0) {
+      await deps.authorize({
+        operation: schema.operation,
+        cwd: workspace,
+        command: toolName,
+        tool: toolName,
+        serverId: deps.serverId
+      })
+    }
+  },
+  formatResult: formatMcpResultWithImage
 })
 
 export const appleMcp: McpPackage = adaptToolMap<AppleContext>(appleToolMap, {
@@ -320,11 +671,25 @@ export const appleMcp: McpPackage = adaptToolMap<AppleContext>(appleToolMap, {
   name: 'Apple 应用工具集',
   description:
     'macOS 本地应用工具集（Numbers / Pages / Keynote / 备忘录 / 邮件 / 日历 / 提醒事项 / 通讯录，纯 TS + osascript）',
+  guardFields: ['operation', 'command', 'path'],
   createContext: (deps) => ({
     workspace: deps.workspace(),
     timeoutMs: deps.shellTimeoutMs(),
     maxOutputChars: deps.maxOutputChars()
-  })
+  }),
+  async beforeExecute(toolName, schema, args, deps) {
+    const workspace = deps.workspace()
+    const rawPath = extractFirstPathArg(args, ['file', 'dest', 'outputDir'])
+    const targetPath = rawPath ? realPathFor(rawPath, workspace) : undefined
+    await deps.authorize({
+      operation: schema.operation,
+      cwd: workspace,
+      command: targetPath ? `${toolName} ${shellQuote(targetPath)}` : toolName,
+      ...(targetPath ? { targetPath } : {}),
+      tool: toolName,
+      serverId: deps.serverId
+    })
+  }
 })
 
 export const macosMcp: McpPackage = adaptToolMap<MacOsContext>(macosToolMap, {
@@ -332,11 +697,31 @@ export const macosMcp: McpPackage = adaptToolMap<MacOsContext>(macosToolMap, {
   name: 'macOS 系统工具集',
   description:
     'Vision OCR/二维码、PDFKit、剪贴板、通知、快捷指令、Finder 选区、浏览器标签页、sips/textutil 转换与系统控制',
+  guardFields: ['operation', 'command', 'path'],
   createContext: (deps) => ({
     workspace: deps.workspace(),
     timeoutMs: deps.shellTimeoutMs(),
     maxOutputChars: deps.maxOutputChars()
-  })
+  }),
+  async beforeExecute(toolName, schema, args, deps) {
+    const workspace = deps.workspace()
+    const rawPath = extractFirstPathArg(args, ['file', 'path', 'dest', 'outputDir', 'dir'])
+    const nonUrlTarget =
+      !rawPath && typeof args.target === 'string' && args.target.trim() && !/^https?:\/\//i.test(args.target.trim())
+        ? args.target.trim()
+        : undefined
+    const candidate = rawPath ?? nonUrlTarget
+    const targetPath = candidate ? realPathFor(candidate, workspace) : undefined
+    await deps.authorize({
+      operation: schema.operation,
+      cwd: workspace,
+      command: buildMacOsAuthCommand(toolName, args, targetPath),
+      ...(targetPath ? { targetPath } : {}),
+      tool: toolName,
+      serverId: deps.serverId
+    })
+  },
+  formatResult: formatMcpResultWithImage
 })
 
 export const builtinMcps: McpPackage[] = [
@@ -344,5 +729,8 @@ export const builtinMcps: McpPackage[] = [
   shellMcp,
   gitMcp,
   searchMcp,
+  translateMcp,
+  ttsMcp,
+  barcodeMcp,
   ...(process.platform === 'darwin' ? [appleMcp, macosMcp] : [])
 ]

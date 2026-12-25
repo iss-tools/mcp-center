@@ -4,11 +4,13 @@ import {
   Check,
   FolderLock,
   FolderOpen,
+  HardDrive,
   Monitor,
   Moon,
   Network,
   Palette,
   Plus,
+  RefreshCw,
   Save,
   Server,
   Sun,
@@ -30,6 +32,7 @@ import {
   type PathRoot,
   type PolicyConfig,
   type RootsMode,
+  type TempStorageStats,
   type ThemeMode
 } from '@/types'
 
@@ -46,6 +49,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   'update:subTab': [value: SystemSubTab]
+  navigate: [tab: string, subTab?: string]
 }>()
 
 const center = useCenter()
@@ -76,8 +80,53 @@ const canPickDirectory = Boolean(desktop?.pickDirectory)
 const hasDesktopPrefs = Boolean(desktop?.getPrefs && desktop?.setPrefs)
 const desktopPrefs = ref<DesktopSettingsState | null>(null)
 const desktopBusy = ref(false)
+const tempStats = ref<TempStorageStats | null>(null)
+const tempBusy = ref(false)
+
+async function loadTempStats(): Promise<void> {
+  try {
+    const res = await fetch(`${center.baseUrl}/api/temp-files`)
+    if (res.ok) tempStats.value = (await res.json()) as TempStorageStats
+  } catch {
+    // ignore
+  }
+}
+
+async function cleanupTempFiles(): Promise<void> {
+  if (tempBusy.value) return
+  tempBusy.value = true
+  try {
+    const res = await fetch(`${center.baseUrl}/api/temp-files/cleanup`, {
+      method: 'POST',
+      headers: { 'x-mcp-center': '1' }
+    })
+    if (res.ok) {
+      const data = (await res.json()) as {
+        report?: { removedExpired: number; removedEvicted: number; removedOrphans: number; freedBytes: number }
+        stats?: TempStorageStats
+      }
+      if (data.stats) tempStats.value = data.stats
+      const removed =
+        (data.report?.removedExpired ?? 0) + (data.report?.removedEvicted ?? 0) + (data.report?.removedOrphans ?? 0)
+      center.showToast(
+        t('system.temp.cleanedToast', { count: removed, size: formatBytes(data.report?.freedBytes ?? 0) })
+      )
+    }
+  } finally {
+    tempBusy.value = false
+  }
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+}
 
 onMounted(async () => {
+  void loadTempStats()
   if (!desktop?.getPrefs) return
   try {
     desktopPrefs.value = await desktop.getPrefs()
@@ -154,6 +203,13 @@ interface SystemDraft {
   shellTimeoutSec: string
   maxOutputChars: string
   approvalSound: boolean
+  tempEnabled: boolean
+  tempDir: string
+  tempUploadTtlMin: string
+  tempArtifactTtlHours: string
+  tempCleanupIntervalMin: string
+  tempMaxUploadMb: string
+  tempMaxTotalMb: string
 }
 
 /**
@@ -173,7 +229,14 @@ const draft = reactive<SystemDraft>({
   approvalTimeoutSec: '120',
   shellTimeoutSec: '120',
   maxOutputChars: '32000',
-  approvalSound: true
+  approvalSound: true,
+  tempEnabled: true,
+  tempDir: '',
+  tempUploadTtlMin: '60',
+  tempArtifactTtlHours: '24',
+  tempCleanupIntervalMin: '15',
+  tempMaxUploadMb: '20',
+  tempMaxTotalMb: '1024'
 })
 const dirty = ref(false)
 const formError = ref('')
@@ -215,6 +278,14 @@ function syncDraftFromConfig(): void {
   draft.shellTimeoutSec = String(Math.round((cfg.shellTimeoutMs ?? 120_000) / 1000))
   draft.maxOutputChars = String(cfg.maxOutputChars ?? 32_000)
   draft.approvalSound = cfg.approvalSound ?? true
+  const ts = cfg.tempStorage
+  draft.tempEnabled = ts?.enabled !== false
+  draft.tempDir = ts?.dir ?? ''
+  draft.tempUploadTtlMin = String(Math.max(1, Math.round((ts?.uploadTtlMs ?? 3_600_000) / 60_000)))
+  draft.tempArtifactTtlHours = String(Math.max(1, Math.round((ts?.artifactTtlMs ?? 86_400_000) / 3_600_000)))
+  draft.tempCleanupIntervalMin = String(Math.max(1, Math.round((ts?.cleanupIntervalMs ?? 900_000) / 60_000)))
+  draft.tempMaxUploadMb = String(Math.max(1, Math.round((ts?.maxUploadBytes ?? 20 * 1024 * 1024) / (1024 * 1024))))
+  draft.tempMaxTotalMb = String(Math.max(10, Math.round((ts?.maxTotalBytes ?? 1024 * 1024 * 1024) / (1024 * 1024))))
 }
 
 watch(
@@ -353,6 +424,21 @@ async function save(): Promise<void> {
   if (shellTimeoutSec === null) return
   const maxOutputChars = validateIntField(draft.maxOutputChars, 2000, 200_000, t('system.maxOutputLabel'))
   if (maxOutputChars === null) return
+  const tempUploadTtlMin = validateIntField(draft.tempUploadTtlMin, 1, 43_200, t('system.temp.uploadTtlLabel'))
+  if (tempUploadTtlMin === null) return
+  const tempArtifactTtlHours = validateIntField(draft.tempArtifactTtlHours, 1, 720, t('system.temp.artifactTtlLabel'))
+  if (tempArtifactTtlHours === null) return
+  const tempCleanupIntervalMin = validateIntField(
+    draft.tempCleanupIntervalMin,
+    1,
+    1440,
+    t('system.temp.cleanupIntervalLabel')
+  )
+  if (tempCleanupIntervalMin === null) return
+  const tempMaxUploadMb = validateIntField(draft.tempMaxUploadMb, 1, 500, t('system.temp.maxUploadLabel'))
+  if (tempMaxUploadMb === null) return
+  const tempMaxTotalMb = validateIntField(draft.tempMaxTotalMb, 10, 51_200, t('system.temp.maxTotalLabel'))
+  if (tempMaxTotalMb === null) return
 
   const cleanedRoots = draft.roots.map((root) => ({ path: root.path.trim(), mode: root.mode }))
   const nextWorkspace = (
@@ -371,6 +457,15 @@ async function save(): Promise<void> {
     mcpProbeTimeoutMs: mcpProbeTimeoutSec * 1000,
     relayTimeoutMs: relayTimeoutSec * 1000,
     maxOutputChars,
+    tempStorage: {
+      enabled: draft.tempEnabled,
+      dir: draft.tempDir.trim(),
+      uploadTtlMs: tempUploadTtlMin * 60_000,
+      artifactTtlMs: tempArtifactTtlHours * 3_600_000,
+      cleanupIntervalMs: tempCleanupIntervalMin * 60_000,
+      maxUploadBytes: tempMaxUploadMb * 1024 * 1024,
+      maxTotalBytes: tempMaxTotalMb * 1024 * 1024
+    },
     plugins: {
       'policy-guard': {
         roots: cleanedRoots,
@@ -392,6 +487,7 @@ async function save(): Promise<void> {
   if (saved) {
     dirty.value = false
     syncDraftFromConfig()
+    void loadTempStats()
   }
 }
 </script>
@@ -681,6 +777,142 @@ async function save(): Promise<void> {
       </div>
     </Card>
 
+    <Card v-if="activeSubTab === 'workspace'" class="overflow-hidden">
+      <div class="flex flex-wrap items-start justify-between gap-3 border-b p-5">
+        <div class="flex items-start gap-3">
+          <div
+            class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border bg-secondary/50 text-muted-foreground"
+          >
+            <HardDrive class="h-4 w-4" />
+          </div>
+          <div>
+            <h2 class="text-sm font-semibold">{{ t('system.temp.title') }}</h2>
+            <p class="mt-1 text-xs text-muted-foreground">{{ t('system.temp.desc') }}</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <Button variant="outline" size="sm" :disabled="tempBusy" @click="loadTempStats">
+            <RefreshCw class="h-3.5 w-3.5" />
+            {{ t('common.refresh') }}
+          </Button>
+          <Button variant="outline" size="sm" :disabled="tempBusy" @click="cleanupTempFiles">
+            <Trash2 class="h-3.5 w-3.5" />
+            {{ t('system.temp.cleanupBtn') }}
+          </Button>
+        </div>
+      </div>
+
+      <div class="space-y-4 p-5">
+        <div v-if="tempStats" class="grid gap-3 text-xs sm:grid-cols-3">
+          <div class="rounded-lg border p-3">
+            <p class="text-muted-foreground">{{ t('system.temp.statUploads') }}</p>
+            <p class="mt-1 text-sm font-semibold">
+              {{ tempStats.uploads.count }} · {{ formatBytes(tempStats.uploads.bytes) }}
+            </p>
+          </div>
+          <div class="rounded-lg border p-3">
+            <p class="text-muted-foreground">{{ t('system.temp.statArtifacts') }}</p>
+            <p class="mt-1 text-sm font-semibold">
+              {{ tempStats.artifacts.count }} · {{ formatBytes(tempStats.artifacts.bytes) }}
+            </p>
+          </div>
+          <div class="rounded-lg border p-3">
+            <p class="text-muted-foreground">{{ t('system.temp.statTotal') }}</p>
+            <p class="mt-1 text-sm font-semibold">
+              {{ formatBytes(tempStats.totalBytes) }} / {{ formatBytes(tempStats.maxTotalBytes) }}
+            </p>
+          </div>
+        </div>
+        <p v-if="tempStats?.lastCleanupAt" class="text-[11px] text-muted-foreground">
+          {{ t('system.temp.lastCleanup', { time: new Date(tempStats.lastCleanupAt).toLocaleString() }) }}
+        </p>
+
+        <div class="flex items-center justify-between gap-4 rounded-lg border px-4 py-3">
+          <div class="min-w-0">
+            <p class="text-xs font-medium">{{ t('system.temp.enabledLabel') }}</p>
+            <p class="mt-0.5 text-[11px] text-muted-foreground">{{ t('system.temp.enabledHint') }}</p>
+          </div>
+          <Switch
+            :model-value="draft.tempEnabled"
+            @update:model-value="
+              (val: boolean) => {
+                draft.tempEnabled = val
+                markDirty()
+              }
+            "
+          />
+        </div>
+
+        <div class="grid gap-4 lg:grid-cols-2">
+          <label class="block lg:col-span-2">
+            <span class="text-xs font-medium text-muted-foreground">{{ t('system.temp.dirLabel') }}</span>
+            <input
+              v-model="draft.tempDir"
+              class="field mono mt-2 text-xs"
+              :placeholder="tempStats?.dir || '~/.mcp-center/temp'"
+              @input="markDirty"
+            />
+            <span class="mt-1.5 block text-[11px] text-muted-foreground">{{ t('system.temp.dirHint') }}</span>
+          </label>
+          <label class="block">
+            <span class="text-xs font-medium text-muted-foreground">{{ t('system.temp.uploadTtlLabel') }}</span>
+            <input
+              v-model="draft.tempUploadTtlMin"
+              type="number"
+              min="1"
+              max="43200"
+              class="field mt-2"
+              @input="markDirty"
+            />
+          </label>
+          <label class="block">
+            <span class="text-xs font-medium text-muted-foreground">{{ t('system.temp.artifactTtlLabel') }}</span>
+            <input
+              v-model="draft.tempArtifactTtlHours"
+              type="number"
+              min="1"
+              max="720"
+              class="field mt-2"
+              @input="markDirty"
+            />
+          </label>
+          <label class="block">
+            <span class="text-xs font-medium text-muted-foreground">{{ t('system.temp.cleanupIntervalLabel') }}</span>
+            <input
+              v-model="draft.tempCleanupIntervalMin"
+              type="number"
+              min="1"
+              max="1440"
+              class="field mt-2"
+              @input="markDirty"
+            />
+          </label>
+          <label class="block">
+            <span class="text-xs font-medium text-muted-foreground">{{ t('system.temp.maxUploadLabel') }}</span>
+            <input
+              v-model="draft.tempMaxUploadMb"
+              type="number"
+              min="1"
+              max="500"
+              class="field mt-2"
+              @input="markDirty"
+            />
+          </label>
+          <label class="block">
+            <span class="text-xs font-medium text-muted-foreground">{{ t('system.temp.maxTotalLabel') }}</span>
+            <input
+              v-model="draft.tempMaxTotalMb"
+              type="number"
+              min="10"
+              max="51200"
+              class="field mt-2"
+              @input="markDirty"
+            />
+          </label>
+        </div>
+      </div>
+    </Card>
+
     <Card v-if="activeSubTab === 'network'" class="overflow-hidden">
       <div class="flex items-start gap-3 border-b p-5">
         <div
@@ -726,6 +958,13 @@ async function save(): Promise<void> {
           </span>
           <span v-else class="mt-1.5 block text-[11px] text-amber-700">
             {{ t('system.relayPortRemoteHint', { url: config.relayUrl }) }}
+            <button
+              type="button"
+              class="ml-1 underline underline-offset-2 hover:text-amber-900"
+              @click="emit('navigate', 'connect', 'ingress')"
+            >
+              {{ t('system.openConnectionSettings') }}
+            </button>
           </span>
         </label>
       </div>

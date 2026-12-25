@@ -21,6 +21,7 @@ import { startControlServer, type ControlServer } from './console/server.js'
 import { IngressManager } from './ingress/index.js'
 import { LocalRelaySupervisor } from './ingress/local-relay.js'
 import { notifyToolListChanged } from './mcp/gateway-server.js'
+import { McpOAuthServer } from './oauth/server.js'
 import { RelayClient } from './transports/relay-client.js'
 import { connectStdio } from './transports/stdio.js'
 
@@ -128,8 +129,9 @@ export async function startMcpCenter(options: McpCenterOptions = {}): Promise<Mc
     auditStore: options.auditStore,
     commandStore: options.commandStore
   })
+  const oauthServer = new McpOAuthServer(runtime)
   const localRelay = new LocalRelaySupervisor(runtime)
-  const relay = new RelayClient(runtime, { getDaemonSecret: () => localRelay.daemonSecret })
+  const relay = new RelayClient(runtime, { getDaemonSecret: () => localRelay.daemonSecret, oauth: oauthServer })
   const ingress = new IngressManager(runtime, localRelay)
 
   await runtime.start()
@@ -168,7 +170,7 @@ export async function startMcpCenter(options: McpCenterOptions = {}): Promise<Mc
   let runtimeInfoFile: string | undefined
   if (enableControl) {
     try {
-      control = await startControlServer(runtime, relay, { ingress, localRelay })
+      control = await startControlServer(runtime, relay, { ingress, localRelay }, oauthServer)
       log(`[mcp-center] 控制台 ${control.url}`)
       runtime.logger.log({
         level: 'info',

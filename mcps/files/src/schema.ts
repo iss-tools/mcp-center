@@ -2,6 +2,13 @@ import { z } from 'zod'
 import { fsAppend, fsCopy, fsDelete, fsEdit, fsList, fsMkdir, fsMove, fsRead, fsStat, fsWrite } from './actions.js'
 import { fsFind, fsSearch, fsTree } from './search.js'
 
+const fsEntryOutputSchema = z.object({
+  name: z.string(),
+  type: z.enum(['dir', 'link', 'file']),
+  size: z.number(),
+  modified: z.string()
+})
+
 export const fsListSchema = {
   name: 'fs_list',
   description: '列出目录内容（目录优先，含大小与修改时间）',
@@ -9,6 +16,12 @@ export const fsListSchema = {
   shape: {
     path: z.string().optional().describe('目录路径，默认工作区根目录'),
     limit: z.number().int().min(1).max(2000).optional()
+  },
+  outputShape: {
+    path: z.string(),
+    relative: z.string(),
+    count: z.number().int(),
+    entries: z.array(fsEntryOutputSchema)
   }
 } as const
 
@@ -21,6 +34,13 @@ export const fsTreeSchema = {
     maxDepth: z.number().int().min(1).max(10).optional().describe('最大深度，默认 3'),
     limit: z.number().int().min(1).max(2000).optional().describe('最大节点数，默认 300'),
     includeHidden: z.boolean().optional().describe('是否包含以 . 开头的隐藏项，默认 false')
+  },
+  outputShape: {
+    path: z.string(),
+    relative: z.string(),
+    count: z.number().int(),
+    truncated: z.boolean(),
+    tree: z.string()
   }
 } as const
 
@@ -30,6 +50,17 @@ export const fsStatSchema = {
   operation: 'read',
   shape: {
     path: z.string().describe('文件或目录路径')
+  },
+  outputShape: {
+    path: z.string(),
+    relative: z.string(),
+    exists: z.boolean(),
+    type: z.enum(['file', 'dir', 'link', 'other']).optional(),
+    size: z.number().optional(),
+    modified: z.string().optional(),
+    created: z.string().optional(),
+    isSymlink: z.boolean().optional(),
+    realPath: z.string().optional()
   }
 } as const
 
@@ -44,6 +75,19 @@ export const fsFindSchema = {
     maxDepth: z.number().int().min(1).max(30).optional().describe('最大递归深度，默认 10'),
     limit: z.number().int().min(1).max(2000).optional().describe('最大返回条数，默认 200'),
     includeHidden: z.boolean().optional().describe('是否包含以 . 开头的隐藏项，默认 false')
+  },
+  outputShape: {
+    path: z.string(),
+    relative: z.string(),
+    count: z.number().int(),
+    truncated: z.boolean(),
+    matches: z.array(
+      z.object({
+        path: z.string(),
+        type: z.enum(['file', 'dir', 'link']),
+        size: z.number()
+      })
+    )
   }
 } as const
 
@@ -59,6 +103,23 @@ export const fsSearchSchema = {
     include: z.string().optional().describe('仅搜索匹配该 glob 的文件，例如 *.ts'),
     maxResults: z.number().int().min(1).max(1000).optional().describe('最大返回命中条数，默认 100'),
     contextLines: z.number().int().min(0).max(5).optional().describe('每条命中附带的上下文行数，默认 0')
+  },
+  outputShape: {
+    path: z.string(),
+    relative: z.string(),
+    query: z.string(),
+    count: z.number().int(),
+    truncated: z.boolean(),
+    matches: z.array(
+      z.object({
+        file: z.string(),
+        line: z.number().int(),
+        column: z.number().int(),
+        text: z.string(),
+        before: z.array(z.string()).optional(),
+        after: z.array(z.string()).optional()
+      })
+    )
   }
 } as const
 

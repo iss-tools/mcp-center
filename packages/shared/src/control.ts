@@ -99,6 +99,7 @@ export interface ServerToolDetail {
   name: string
   description: string
   inputSchema: Record<string, unknown>
+  outputSchema?: Record<string, unknown>
 }
 
 export interface ServerResource {
@@ -225,7 +226,6 @@ export interface CenterApiEndpoints {
   serverOAuthRevoke: (id: string) => string
   endpoints: string
   endpointById: (id: string) => string
-  rotateEndpointChannel: (id: string) => string
   tools: string
   callTool: string
   translateTools: string
@@ -265,7 +265,6 @@ export const DEFAULT_API_ENDPOINTS: CenterApiEndpoints = {
   serverOAuthRevoke: (id) => `/api/servers/${encodeURIComponent(id)}/oauth/revoke`,
   endpoints: '/api/endpoints',
   endpointById: (id) => `/api/endpoints/${encodeURIComponent(id)}`,
-  rotateEndpointChannel: (id) => `/api/endpoints/${encodeURIComponent(id)}/rotate-channel`,
   tools: '/api/tools',
   callTool: '/api/tools/call',
   translateTools: '/api/tools/translate',
@@ -392,7 +391,6 @@ export interface CenterApi {
   revokeServerOAuth: (id: string) => Promise<CenterOkResponse>
   addEndpoint: (input: Record<string, unknown>) => Promise<CenterOkResponse>
   updateEndpoint: (id: string, patch: Record<string, unknown>) => Promise<CenterOkResponse>
-  rotateEndpointChannel: (id: string) => Promise<CenterOkResponse>
   removeEndpoint: (id: string) => Promise<CenterOkResponse>
   endpointTools: (endpointId: string) => Promise<EndpointToolsPayload>
   callTool: (input: ToolCallInput, requestOptions?: { signal?: AbortSignal }) => Promise<ToolCallResponse>
@@ -407,9 +405,17 @@ export interface CenterApi {
   updateApiKey: (id: string, patch: ConsoleApiKeyUpdateInput) => Promise<{ ok: boolean; key: ApiKeyPublic }>
   removeApiKey: (id: string) => Promise<{ ok: boolean; key: ApiKeyPublic }>
   listOAuthGrants: () => Promise<{ grants: OAuthGrantPublic[] }>
+  updateOAuthGrant: (
+    id: string,
+    patch: { scopes?: ApiKeyScope[]; endpoints?: string[] | null; tools?: ServerToolFilter | null }
+  ) => Promise<{ ok: boolean; grant: OAuthGrantPublic }>
   revokeOAuthGrant: (id: string) => Promise<CenterOkResponse>
   listPendingOAuth: () => Promise<{ pending: PendingOAuthAuthorization[] }>
-  resolvePendingOAuth: (id: string, decision: 'approve' | 'deny') => Promise<CenterOkResponse>
+  resolvePendingOAuth: (
+    id: string,
+    decision: 'approve' | 'deny',
+    options?: { endpoints?: string[]; scopes?: ApiKeyScope[]; tools?: ServerToolFilter }
+  ) => Promise<CenterOkResponse>
   getOpenApiSpec: <T = Record<string, unknown>>() => Promise<T>
 }
 

@@ -38,6 +38,16 @@ export type { PipelineDeps } from './pipeline/index.js'
 export { ServerRegistry } from './registry/index.js'
 export { defaultServers, mergeNewBuiltins, normalizeServers, parseServerInput } from './registry/normalize.js'
 export type { BuiltinSourceDescriptor } from './registry/normalize.js'
+export { guessMimeType, resolveTempDir, TempFileSizeError, TempFileStore } from './temp-files.js'
+export type {
+  RegisterExistingFileOptions,
+  SaveTempFileInput,
+  TempFileBucket,
+  TempFileCleanupReport,
+  TempFileEntry,
+  TempFileResult,
+  TempFileStoreOptions
+} from './temp-files.js'
 export { CenterRuntime } from './runtime.js'
 export type { IngressStatus, LocalRelayStatus, RelayStatus, RuntimeDeps, RuntimeEvent } from './runtime.js'
 export {

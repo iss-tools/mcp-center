@@ -7,17 +7,27 @@ import {
   runInLane,
   type AppleContext
 } from '../runner.js'
+import type {
+  MailCreateDraftResult,
+  MailListAccountsResult,
+  MailMarkMessageResult,
+  MailMessageHeader,
+  MailMessageListResult,
+  MailReadMessageResult,
+  MailSaveAttachmentResult,
+  MailUnreadSummaryResult
+} from '../types.js'
 
 const MAIL_TIMEOUT_HINT = '请缩小搜索范围（指定 account / mailbox，或改用 searchIn="subject"）。'
 
-function parseMessageList(raw: string, flaggedDefault?: boolean) {
+function parseMessageList(raw: string, flaggedDefault?: boolean): MailMessageHeader[] {
   if (!raw) return []
   return raw
     .split('^^^')
     .map((chunk) => {
       const f = chunk.split('|||')
       if (f.length < 4) return null
-      const msg: Record<string, unknown> = {
+      const msg: MailMessageHeader = {
         id: f[0]!.trim(),
         subject: f[1]!.trim(),
         sender: f[2]!.trim(),
@@ -48,7 +58,10 @@ function parseMessageList(raw: string, flaggedDefault?: boolean) {
     .filter((x): x is NonNullable<typeof x> => x !== null)
 }
 
-export async function mailListAccounts(_input: Record<string, never>, ctx: AppleContext = {}) {
+export async function mailListAccounts(
+  _input: Record<string, never>,
+  ctx: AppleContext = {}
+): Promise<MailListAccountsResult> {
   const script = `
 tell application "Mail"
   set resultList to {}
@@ -113,7 +126,10 @@ end joinList`
   return { count: accounts.length, accounts }
 }
 
-export async function mailUnreadSummary(input: { limit?: number }, ctx: AppleContext = {}) {
+export async function mailUnreadSummary(
+  input: { limit?: number },
+  ctx: AppleContext = {}
+): Promise<MailUnreadSummaryResult> {
   const limit = input.limit ?? 10
   const script = `
 tell application "Mail"
@@ -212,7 +228,7 @@ export async function mailSearch(
     offset?: number
   },
   ctx: AppleContext = {}
-) {
+): Promise<MailMessageListResult> {
   const searchIn = input.searchIn ?? 'subject'
   const limit = input.limit ?? 20
   const offset = input.offset ?? 0
@@ -325,7 +341,7 @@ end joinList`
 export async function mailReadMessage(
   input: { messageId: string; account?: string; mailbox?: string; maxBodyLength?: number },
   ctx: AppleContext = {}
-) {
+): Promise<MailReadMessageResult> {
   const maxBodyLength = input.maxBodyLength ?? 8_000
   const escapedId = escapeAppleScript(input.messageId)
   const lookup =
@@ -413,7 +429,10 @@ end joinList`
   }
 }
 
-export async function mailFlagged(input: { limit?: number; offset?: number }, ctx: AppleContext = {}) {
+export async function mailFlagged(
+  input: { limit?: number; offset?: number },
+  ctx: AppleContext = {}
+): Promise<MailMessageListResult> {
   const limit = input.limit ?? 20
   const offset = input.offset ?? 0
   const script = `
@@ -462,9 +481,17 @@ end joinList`
 }
 
 export async function mailCreateDraft(
-  input: { to: string[]; cc?: string[]; bcc?: string[]; subject: string; body: string; account?: string },
+  input: {
+    to: string[]
+    cc?: string[]
+    bcc?: string[]
+    subject: string
+    body: string
+    account?: string
+    attachments?: string[]
+  },
   ctx: AppleContext = {}
-) {
+): Promise<MailCreateDraftResult> {
   const lines: string[] = []
   for (const addr of input.to) {
     lines.push(`make new to recipient with properties {address:"${escapeAppleScript(addr)}"}`)
@@ -474,6 +501,14 @@ export async function mailCreateDraft(
   }
   for (const addr of input.bcc ?? []) {
     lines.push(`make new bcc recipient with properties {address:"${escapeAppleScript(addr)}"}`)
+  }
+  const resolvedAttachments: string[] = []
+  for (const att of input.attachments ?? []) {
+    const resolved = resolveLocalPath(att, { workspace: ctx.workspace, mustExist: true })
+    resolvedAttachments.push(resolved)
+    lines.push(
+      `make new attachment with properties {file name:(POSIX file "${escapeAppleScript(resolved)}")} at after the last paragraph`
+    )
   }
   const senderLine = input.account ? `set sender of newMsg to "${escapeAppleScript(input.account)}"` : ''
   const script = `
@@ -488,13 +523,21 @@ end tell`
   await runInLane(OPERATION_PROFILES.mailWrite, () =>
     getRunner(ctx).runAppleScript(script, { timeoutMs: ctx.timeoutMs ?? 20_000, appName: 'Mail' })
   )
-  return { created: true, subject: input.subject, to: input.to, cc: input.cc, bcc: input.bcc, account: input.account }
+  return {
+    created: true,
+    subject: input.subject,
+    to: input.to,
+    cc: input.cc,
+    bcc: input.bcc,
+    account: input.account,
+    ...(resolvedAttachments.length > 0 ? { attachments: resolvedAttachments } : {})
+  }
 }
 
 export async function mailSaveAttachment(
   input: { messageId: string; index: number; outputDir: string; account: string; mailbox: string },
   ctx: AppleContext = {}
-) {
+): Promise<MailSaveAttachmentResult> {
   if (input.index < 0) throw new Error('附件索引 index 不能为负数')
   const resolvedDir = resolveLocalPath(input.outputDir, { workspace: ctx.workspace, mustExist: false })
   fs.mkdirSync(resolvedDir, { recursive: true })
@@ -526,4 +569,61 @@ end tell`
   const parts = raw.split(':::')
   if (parts.length < 3) throw new Error('Mail.app 保存附件返回格式异常')
   return { name: parts[0]!, mimeType: parts[1]!, path: parts[2]! }
+}
+
+export async function mailMarkMessage(
+  input: { messageId: string; read?: boolean; flagged?: boolean; account?: string; mailbox?: string },
+  ctx: AppleContext = {}
+): Promise<MailMarkMessageResult> {
+  if (input.read === undefined && input.flagged === undefined) {
+    throw new Error('mail_mark_message 至少需要提供 read 或 flagged 之一')
+  }
+  const escapedId = escapeAppleScript(input.messageId)
+  const lookup =
+    input.account && input.mailbox
+      ? `first message of mailbox "${escapeAppleScript(input.mailbox)}" of account "${escapeAppleScript(input.account)}" whose message id is "${escapedId}"`
+      : input.account
+        ? `first message of inbox of account "${escapeAppleScript(input.account)}" whose message id is "${escapedId}"`
+        : input.mailbox
+          ? `first message of mailbox "${escapeAppleScript(input.mailbox)}" whose message id is "${escapedId}"`
+          : `first message of inbox whose message id is "${escapedId}"`
+
+  const updates: string[] = []
+  if (input.read !== undefined) updates.push(`set read status of targetMsg to ${input.read ? 'true' : 'false'}`)
+  if (input.flagged !== undefined) {
+    updates.push(`set flagged status of targetMsg to ${input.flagged ? 'true' : 'false'}`)
+  }
+
+  const script = `
+tell application "Mail"
+  set targetMsg to missing value
+  try
+    set targetMsg to ${lookup}
+  end try
+  if targetMsg is missing value then return "ERROR_NOT_FOUND"
+  ${updates.join('\n  ')}
+  set msgRead to read status of targetMsg
+  set msgFlagged to flagged status of targetMsg
+  return (msgRead as string) & "|||" & (msgFlagged as string)
+end tell`
+  const raw = await runInLane(OPERATION_PROFILES.mailWrite, () =>
+    getRunner(ctx).runAppleScript(script, {
+      timeoutMs: ctx.timeoutMs ?? 20_000,
+      appName: 'Mail',
+      timeoutHint: MAIL_TIMEOUT_HINT
+    })
+  )
+  if (raw === 'ERROR_NOT_FOUND') {
+    throw new Error('未在指定邮箱中找到该邮件，请先调用 mail_search 并传入返回的 account 和 mailbox')
+  }
+  const parts = raw.split('|||')
+  if (parts.length < 2) throw new Error('Mail.app 更新邮件状态返回格式异常')
+  return {
+    id: input.messageId,
+    read: parts[0]!.trim() === 'true',
+    flagged: parts[1]!.trim() === 'true',
+    updated: true,
+    ...(input.account ? { account: input.account } : {}),
+    ...(input.mailbox ? { mailbox: input.mailbox } : {})
+  }
 }

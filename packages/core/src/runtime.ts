@@ -3,6 +3,7 @@ import path from 'node:path'
 import type { GuardContext, GuardResult, PluginHost } from '@iss-ai/mcp-center-plugin-sdk'
 import type { GuardField, McpDeps, McpPackage } from '@iss-ai/mcp-center-mcp-kit'
 import {
+  DEFAULT_TEMP_STORAGE_CONFIG,
   highRiskTools,
   mcpUrlFor,
   parseRelayEndpoint,
@@ -51,21 +52,19 @@ import {
 import { Discovery } from './discovery/index.js'
 import { buildView, type ToolView } from './endpoint/index.js'
 import {
-  assertUniqueEndpointChannels,
-  buildEndpointAliases,
   buildEndpointSummaries,
   createEndpointRecord,
   findEndpointById,
   getEndpointKind,
   listAllEndpoints,
   removeEndpointRecord,
-  rotateEndpointChannelRecord,
   updateEndpointRecord
 } from './endpoint/manager.js'
 import { Gateway } from './gateway/index.js'
 import { builtinDescriptors, builtinGuardFields, createBuiltinSources, type BuiltinSource } from './builtin/index.js'
 import { Pipeline } from './pipeline/index.js'
 import { ServerRegistry } from './registry/index.js'
+import { TempFileStore } from './temp-files.js'
 import { expandEnvPlaceholders, finishUpstreamOAuth, OAuthTokenStore, startUpstreamOAuth } from './upstream/auth.js'
 
 export type RuntimeEvent =
@@ -111,6 +110,7 @@ export class CenterRuntime {
   readonly logger: AuditStore
   readonly commandHistory: CommandStore
   readonly oauthTokens: OAuthTokenStore
+  readonly tempFiles: TempFileStore
   readonly approvals = new ApprovalQueue()
   readonly jobs = new Map<string, ShellJob>()
   readonly registry: ServerRegistry
@@ -139,6 +139,15 @@ export class CenterRuntime {
     this.logger = deps.auditStore ?? new AuditLogger()
     this.commandHistory = deps.commandStore ?? new CommandHistoryStore()
     this.oauthTokens = deps.oauthTokenStore ?? new OAuthTokenStore()
+    this.tempFiles = new TempFileStore({
+      config: () => this.config.tempStorage ?? DEFAULT_TEMP_STORAGE_CONFIG,
+      publicOrigin: () => this.publicOrigin,
+      downloadPathPrefix: () =>
+        this.ingressStatus.state === 'running' && this.ingressStatus.publicOrigin ? `/c/${this.config.channel}` : '',
+      onLog: (message, level = 'info') => {
+        this.logger.log({ level, tool: 'temp-files', operation: 'write', message })
+      }
+    })
 
     const endpoint = parseRelayEndpoint(config.relayUrl)
     this.relayStatus = {
@@ -211,6 +220,13 @@ export class CenterRuntime {
     return `http://127.0.0.1:${this.config.uiPort}`
   }
 
+  get publicOrigin(): string {
+    if (this.ingressStatus.state === 'running' && this.ingressStatus.publicOrigin) {
+      return this.ingressStatus.publicOrigin
+    }
+    return this.localApi
+  }
+
   onEvent(listener: (event: RuntimeEvent) => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
@@ -226,12 +242,13 @@ export class CenterRuntime {
     }
   }
 
-  /** 启动时清理过期日志/命令历史/回收站，恢复历史日志，并连上所有启用的 MCP；失败只影响单条。 */
+  /** 启动时清理过期日志/命令历史/回收站/临时文件，恢复历史日志，并连上所有启用的 MCP；失败只影响单条。 */
   async start(): Promise<void> {
     this.logger.prune?.()
     this.logger.hydrate?.()
     this.commandHistory.prune?.()
     pruneExpiredTrash()
+    this.tempFiles.start()
     await this.discovery.start()
   }
 
@@ -252,7 +269,6 @@ export class CenterRuntime {
       ...normalizeConfig(patch, previous, this.configContext()),
       updatedAt: new Date().toISOString()
     }
-    assertUniqueEndpointChannels(next.endpoints, next.channel)
     this.persistConfig(next)
     this.config = next
     this.relayStatus = {
@@ -264,6 +280,9 @@ export class CenterRuntime {
     this.emit({ type: 'config', data: next })
     this.emit({ type: 'status', data: this.statusSummary() })
     this.announceExposure()
+    if (JSON.stringify(previous.tempStorage) !== JSON.stringify(next.tempStorage)) {
+      this.tempFiles.reloadConfig()
+    }
     if (JSON.stringify(previous.servers) !== JSON.stringify(next.servers)) {
       this.registry.replaceAll(next.servers)
       void this.discovery.sync(previous.servers)
@@ -287,6 +306,9 @@ export class CenterRuntime {
     }
     this.emit({ type: 'config', data: next })
     this.emit({ type: 'status', data: this.statusSummary() })
+    if (JSON.stringify(previous.tempStorage) !== JSON.stringify(next.tempStorage)) {
+      this.tempFiles.reloadConfig()
+    }
     if (JSON.stringify(previous.servers) !== JSON.stringify(next.servers)) {
       this.registry.replaceAll(next.servers)
       void this.discovery.sync(previous.servers)
@@ -430,53 +452,23 @@ export class CenterRuntime {
     return endpoint ? this.viewFor(endpoint) : undefined
   }
 
-  /** 启用了独立凭证的分组映射表（`channel -> endpointId`），供中继路由锁定出口。 */
-  endpointAliases(): Record<string, string> {
-    return buildEndpointAliases(this.config.endpoints, this.config.channel)
-  }
-
   endpointSummaries(): EndpointSummary[] {
     return buildEndpointSummaries(this.config.endpoints, this.registry.list(), this.discovery.catalog())
   }
 
   addEndpoint(input: unknown): Endpoint {
-    const { endpoint, endpoints } = createEndpointRecord(
-      input,
-      this.config.endpoints,
-      (serverId) => Boolean(this.registry.get(serverId)),
-      this.config.channel
+    const { endpoint, endpoints } = createEndpointRecord(input, this.config.endpoints, (serverId) =>
+      Boolean(this.registry.get(serverId))
     )
     this.persistEndpoints(endpoints)
     return endpoint
   }
 
   updateEndpoint(id: string, patch: unknown): Endpoint {
-    const { endpoint, endpoints } = updateEndpointRecord(
-      id,
-      patch,
-      this.config.endpoints,
-      (serverId) => Boolean(this.registry.get(serverId)),
-      this.config.channel
+    const { endpoint, endpoints } = updateEndpointRecord(id, patch, this.config.endpoints, (serverId) =>
+      Boolean(this.registry.get(serverId))
     )
     this.persistEndpoints(endpoints)
-    return endpoint
-  }
-
-  /** 为分组生成或轮换专属访问凭证，旧凭证立即失效。 */
-  rotateEndpointChannel(id: string): Endpoint {
-    const { endpoint, endpoints } = rotateEndpointChannelRecord(
-      id,
-      this.config.endpoints,
-      (serverId) => Boolean(this.registry.get(serverId)),
-      this.config.channel
-    )
-    this.persistEndpoints(endpoints)
-    this.logger.log({
-      level: 'audit',
-      tool: 'endpoint',
-      operation: 'write',
-      message: `分组 ${id} 专属凭证已轮换，旧凭证立即失效`
-    })
     return endpoint
   }
 
@@ -693,7 +685,6 @@ export class CenterRuntime {
   rotateChannel(): { channel: string; mcpUrl: string } {
     const previous = this.config.channel
     const next = normalizeConfig({ channel: generateChannel() }, this.config, this.configContext())
-    assertUniqueEndpointChannels(next.endpoints, next.channel)
     this.persistConfig(next)
     this.config = next
     this.relayStatus = { ...this.relayStatus, channel: next.channel, mcpUrl: this.mcpUrl }
@@ -765,6 +756,7 @@ export class CenterRuntime {
       }
     }
     this.jobs.clear()
+    this.tempFiles.stop()
     for (const source of this.builtin) source.dispose()
     void this.discovery.close()
     this.logger.flush?.()
@@ -874,6 +866,7 @@ export class CenterRuntime {
       pluginConfig: (name) => this.pluginConfig(name),
       log: (entry) => this.logger.log(entry),
       recordCommand: (record) => this.commandHistory.record(record),
+      tempFiles: this.tempFiles,
       describe: () => ({
         workspace: this.config.workspace,
         relay: {

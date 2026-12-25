@@ -1,4 +1,11 @@
-import { escapeJxa, getRunner, withInputFile, type MacOsContext } from '../runner.js'
+import { escapeJxa, getRunner, runMacOsLane, withInputFile, type MacOsContext } from '../runner.js'
+import type {
+  MacOsDetectBarcodesResult,
+  MacOsDetectLanguageResult,
+  MacOsOcrImageResult,
+  MacOsOcrLanguagesResult,
+  MacOsOcrPdfResult
+} from '../types.js'
 
 export interface OcrImageInput {
   file?: string
@@ -9,16 +16,17 @@ export interface OcrImageInput {
   includeBoxes?: boolean
 }
 
-export async function macosOcrImage(input: OcrImageInput, ctx: MacOsContext = {}) {
-  return withInputFile(
-    input,
-    ctx,
-    async (resolved, meta) => {
-      const langs = input.languages?.length ? input.languages : ['zh-Hans', 'zh-Hant', 'en-US', 'ja-JP']
-      const accurate = (input.level ?? 'accurate') === 'accurate'
-      const includeBoxes = Boolean(input.includeBoxes)
+export async function macosOcrImage(input: OcrImageInput, ctx: MacOsContext = {}): Promise<MacOsOcrImageResult> {
+  return runMacOsLane('vision', () =>
+    withInputFile(
+      input,
+      ctx,
+      async (resolved, meta) => {
+        const langs = input.languages?.length ? input.languages : ['zh-Hans', 'zh-Hant', 'en-US', 'ja-JP']
+        const accurate = (input.level ?? 'accurate') === 'accurate'
+        const includeBoxes = Boolean(input.includeBoxes)
 
-      const script = `
+        const script = `
 ObjC.import("Foundation");
 ObjC.import("Vision");
 
@@ -73,17 +81,18 @@ JSON.stringify({
   blocks: ${includeBoxes ? 'blocks' : 'undefined'}
 });`
 
-      const raw = await getRunner(ctx).runJxa(script, {
-        timeoutMs: ctx.timeoutMs ?? 30_000,
-        label: 'Vision OCR'
-      })
-      const parsed = JSON.parse(raw.trim())
-      if (meta.isTemp) {
-        return { ...parsed, path: undefined, source: 'base64' }
-      }
-      return parsed
-    },
-    { defaultExt: 'png' }
+        const raw = await getRunner(ctx).runJxa(script, {
+          timeoutMs: ctx.timeoutMs ?? 30_000,
+          label: 'Vision OCR'
+        })
+        const parsed = JSON.parse(raw.trim()) as MacOsOcrImageResult
+        if (meta.isTemp) {
+          return { ...parsed, path: undefined, source: 'base64' }
+        }
+        return parsed
+      },
+      { defaultExt: 'png' }
+    )
   )
 }
 
@@ -98,7 +107,7 @@ export interface OcrPdfInput {
   scale?: number
 }
 
-export async function macosOcrPdf(input: OcrPdfInput, ctx: MacOsContext = {}) {
+export async function macosOcrPdf(input: OcrPdfInput, ctx: MacOsContext = {}): Promise<MacOsOcrPdfResult> {
   const mode = input.mode ?? 'auto'
   const langs = input.languages?.length ? input.languages : ['zh-Hans', 'zh-Hant', 'en-US', 'ja-JP']
   const startPage = Math.max(1, input.startPage ?? 1)
@@ -111,11 +120,12 @@ export async function macosOcrPdf(input: OcrPdfInput, ctx: MacOsContext = {}) {
   }
   const scale = input.scale ?? 2.0
 
-  return withInputFile(
-    input,
-    ctx,
-    async (resolved, meta) => {
-      const script = `
+  return runMacOsLane('vision', () =>
+    withInputFile(
+      input,
+      ctx,
+      async (resolved, meta) => {
+        const script = `
 ObjC.import("Foundation");
 ObjC.import("AppKit");
 ObjC.import("Quartz");
@@ -175,29 +185,31 @@ JSON.stringify({
   pages: pages
 });`
 
-      const raw = await getRunner(ctx).runJxa(script, {
-        timeoutMs: ctx.timeoutMs ?? 60_000,
-        label: 'PDFKit + Vision OCR'
-      })
-      const parsed = JSON.parse(raw.trim())
-      if (meta.isTemp) {
-        return { ...parsed, path: undefined, source: 'base64' }
-      }
-      return parsed
-    },
-    { defaultExt: 'pdf' }
+        const raw = await getRunner(ctx).runJxa(script, {
+          timeoutMs: ctx.timeoutMs ?? 60_000,
+          label: 'PDFKit + Vision OCR'
+        })
+        const parsed = JSON.parse(raw.trim()) as MacOsOcrPdfResult
+        if (meta.isTemp) {
+          return { ...parsed, path: undefined, source: 'base64' }
+        }
+        return parsed
+      },
+      { defaultExt: 'pdf' }
+    )
   )
 }
 
 export async function macosDetectBarcodes(
   input: { file?: string; base64?: string; mimeType?: string },
   ctx: MacOsContext = {}
-) {
-  return withInputFile(
-    input,
-    ctx,
-    async (resolved, meta) => {
-      const script = `
+): Promise<MacOsDetectBarcodesResult> {
+  return runMacOsLane('vision', () =>
+    withInputFile(
+      input,
+      ctx,
+      async (resolved, meta) => {
+        const script = `
 ObjC.import("Foundation");
 ObjC.import("Vision");
 
@@ -227,21 +239,25 @@ for (var i = 0; i < results.length; i++) {
 }
 JSON.stringify({ path: path, count: barcodes.length, barcodes: barcodes });`
 
-      const raw = await getRunner(ctx).runJxa(script, {
-        timeoutMs: ctx.timeoutMs ?? 20_000,
-        label: 'Vision Barcodes'
-      })
-      const parsed = JSON.parse(raw.trim())
-      if (meta.isTemp) {
-        return { ...parsed, path: undefined, source: 'base64' }
-      }
-      return parsed
-    },
-    { defaultExt: 'png' }
+        const raw = await getRunner(ctx).runJxa(script, {
+          timeoutMs: ctx.timeoutMs ?? 20_000,
+          label: 'Vision Barcodes'
+        })
+        const parsed = JSON.parse(raw.trim()) as MacOsDetectBarcodesResult
+        if (meta.isTemp) {
+          return { ...parsed, path: undefined, source: 'base64' }
+        }
+        return parsed
+      },
+      { defaultExt: 'png' }
+    )
   )
 }
 
-export async function macosDetectLanguage(input: { text: string; maxHypotheses?: number }, ctx: MacOsContext = {}) {
+export async function macosDetectLanguage(
+  input: { text: string; maxHypotheses?: number },
+  ctx: MacOsContext = {}
+): Promise<MacOsDetectLanguageResult> {
   const maxHypotheses = input.maxHypotheses ?? 3
   const script = `
 ObjC.import("Foundation");
@@ -263,5 +279,35 @@ JSON.stringify({ dominantLanguage: dominant, hypotheses: hypotheses });`
     timeoutMs: ctx.timeoutMs ?? 15_000,
     label: 'NaturalLanguage'
   })
-  return JSON.parse(raw.trim())
+  return JSON.parse(raw.trim()) as MacOsDetectLanguageResult
+}
+
+export async function macosOcrLanguages(
+  input: { level?: 'accurate' | 'fast' } = {},
+  ctx: MacOsContext = {}
+): Promise<MacOsOcrLanguagesResult> {
+  const level = input.level ?? 'accurate'
+  const accurate = level === 'accurate'
+  const script = `
+ObjC.import("Foundation");
+ObjC.import("Vision");
+
+var req = $.VNRecognizeTextRequest.alloc.init;
+req.recognitionLevel = ${accurate ? '$.VNRequestTextRecognitionLevelAccurate' : '$.VNRequestTextRecognitionLevelFast'};
+var err = Ref();
+var langs = req.supportedRecognitionLanguagesAndReturnError(err);
+var list = [];
+if (langs && !langs.isNil()) {
+  var arr = ObjC.unwrap(langs) || [];
+  for (var i = 0; i < arr.length; i++) {
+    list.push(String(ObjC.unwrap(arr[i])));
+  }
+}
+JSON.stringify({ level: "${level}", count: list.length, languages: list });`
+
+  const raw = await getRunner(ctx).runJxa(script, {
+    timeoutMs: ctx.timeoutMs ?? 15_000,
+    label: 'Vision OCR Languages'
+  })
+  return JSON.parse(raw.trim()) as MacOsOcrLanguagesResult
 }

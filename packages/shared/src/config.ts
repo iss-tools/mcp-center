@@ -1,4 +1,5 @@
 import type { ApiKeyRecord } from './api-key.js'
+import type { EndpointAuthConfig } from './auth.js'
 import type { Endpoint } from './endpoint.js'
 import type { ServerEntry } from './registry.js'
 
@@ -72,6 +73,54 @@ export type LocaleCode = (typeof SUPPORTED_LOCALE_CODES)[number]
 /** 语言偏好：`auto` 表示自动检测浏览器/系统语言。 */
 export type LocalePreference = 'auto' | LocaleCode
 
+/** 临时文件存储（上传 + 产物）配置。 */
+export interface TempStorageConfig {
+  /** 是否启用统一临时文件目录与签名下载。 */
+  enabled: boolean
+  /** 自定义存储根目录；留空时默认使用 `~/.mcp-center/temp`。 */
+  dir: string
+  /** 上传文件过期时间（ms），默认 1 小时。 */
+  uploadTtlMs: number
+  /** 生成产物过期时间（ms），默认 24 小时。 */
+  artifactTtlMs: number
+  /** 定时清理周期（ms），默认 15 分钟。 */
+  cleanupIntervalMs: number
+  /** 单个上传文件最大字节数，默认 20 MB。 */
+  maxUploadBytes: number
+  /** 临时目录总容量上限（字节），超出时淘汰最旧文件，默认 1 GB。 */
+  maxTotalBytes: number
+}
+
+export const DEFAULT_TEMP_STORAGE_CONFIG: TempStorageConfig = {
+  enabled: true,
+  dir: '',
+  uploadTtlMs: 3_600_000,
+  artifactTtlMs: 86_400_000,
+  cleanupIntervalMs: 900_000,
+  maxUploadBytes: 20 * 1024 * 1024,
+  maxTotalBytes: 1024 * 1024 * 1024
+}
+
+export interface TempStorageBucketStats {
+  count: number
+  bytes: number
+}
+
+export interface TempStorageStats {
+  enabled: boolean
+  dir: string
+  uploads: TempStorageBucketStats
+  artifacts: TempStorageBucketStats
+  totalCount: number
+  totalBytes: number
+  maxUploadBytes: number
+  maxTotalBytes: number
+  uploadTtlMs: number
+  artifactTtlMs: number
+  cleanupIntervalMs: number
+  lastCleanupAt?: string
+}
+
 export interface AppConfig {
   version: number
   /** Root directory exposed to the builtin local provider by default. */
@@ -99,6 +148,8 @@ export interface AppConfig {
   /** 中继转发单次请求超时（ms），默认 150s。 */
   relayTimeoutMs: number
   maxOutputChars: number
+  /** 统一临时文件目录（上传与生成产物）及过期清理策略。 */
+  tempStorage?: TempStorageConfig
   /** 已注册的源；`builtin` 由本机工具集提供，其余为 stdio / http / sse。 */
   servers: ServerEntry[]
   /** 用户手动移除的内置 MCP id，避免后续启动时自动补回。 */
@@ -107,6 +158,8 @@ export interface AppConfig {
   endpoints: Endpoint[]
   /** Public entrance in front of the relay (tunnel, frp, reverse proxy...). */
   ingress: IngressConfig
+  /** 全局默认 HTTP/REST 出口认证策略；未单独覆盖的 MCP 与分组自动继承此配置。 */
+  defaultExitAuth?: EndpointAuthConfig
   /** 对外集成 `/api/v1/*` 的 API Key 列表（仅存哈希，不存明文）。 */
   apiKeys: ApiKeyRecord[]
   /** 已注册插件的配置，按插件名存放；核心不解释具体字段。 */

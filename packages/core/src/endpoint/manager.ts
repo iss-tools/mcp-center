@@ -7,7 +7,6 @@ import {
   type EndpointSummary,
   type ServerEntry
 } from '@iss-ai/mcp-center-shared'
-import { generateChannel } from '../config/index.js'
 import { assertSingleStdio, buildView, endpointSlug, viewTools } from './index.js'
 
 /**
@@ -29,16 +28,6 @@ export function getEndpointKind(groups: Endpoint[], id: string): EndpointKind {
   return groups.some((item) => item.id === id) ? 'group' : 'mcp'
 }
 
-export function buildEndpointAliases(groups: Endpoint[], globalChannel: string): Record<string, string> {
-  const aliases: Record<string, string> = {}
-  for (const endpoint of groups) {
-    if (!endpoint.enabled || !endpoint.channel) continue
-    if (endpoint.channel === globalChannel) continue
-    aliases[endpoint.channel] = endpoint.id
-  }
-  return aliases
-}
-
 export function buildEndpointSummaries(
   groups: Endpoint[],
   servers: ServerEntry[],
@@ -56,35 +45,19 @@ export function buildEndpointSummaries(
       allSources: endpoint.sources === '*',
       naming: view.naming,
       transports: endpoint.transports,
-      ...(endpoint.channel ? { channel: endpoint.channel } : {}),
-      ...(endpoint.tools ? { tools: endpoint.tools } : {}),
-      ...(endpoint.auth ? { auth: endpoint.auth } : {}),
       toolCount: viewTools(view, catalog).length,
       path: `/mcp/${endpoint.id}`
     }
   })
 }
 
-export function assertUniqueEndpointChannels(endpoints: Endpoint[], globalChannel: string): void {
-  const seen = new Set<string>([globalChannel])
-  for (const item of endpoints) {
-    if (!item.channel) continue
-    if (seen.has(item.channel)) {
-      throw new Error('分组凭证与全局频道或其他分组重复，请更换一个')
-    }
-    seen.add(item.channel)
-  }
-}
-
 export function createEndpointRecord(
   input: unknown,
   groups: Endpoint[],
-  hasServer: (id: string) => boolean,
-  globalChannel: string
+  hasServer: (id: string) => boolean
 ): { endpoint: Endpoint; endpoints: Endpoint[] } {
   const raw = (input && typeof input === 'object' ? { ...input } : {}) as Record<string, unknown>
   if (!raw.id) raw.id = endpointSlug(raw.name)
-  if (raw.channel === 'auto') raw.channel = generateChannel()
   const endpoint = normalizeEndpoint(raw)
   if (groups.some((item) => item.id === endpoint.id)) {
     throw new Error(`分组 id 已存在：${endpoint.id}`)
@@ -93,7 +66,6 @@ export function createEndpointRecord(
     throw new Error(`「${endpoint.id}」已经是某个 MCP 的地址，分组换一个 id`)
   }
   const endpoints = assertSingleStdio([...groups, endpoint])
-  assertUniqueEndpointChannels(endpoints, globalChannel)
   return { endpoint, endpoints }
 }
 
@@ -101,8 +73,7 @@ export function updateEndpointRecord(
   id: string,
   patch: unknown,
   groups: Endpoint[],
-  hasServer: (id: string) => boolean,
-  globalChannel: string
+  hasServer: (id: string) => boolean
 ): { endpoint: Endpoint; endpoints: Endpoint[] } {
   const previous = groups.find((item) => item.id === id)
   if (!previous) {
@@ -110,28 +81,9 @@ export function updateEndpointRecord(
     throw new Error(`未找到分组：${id}`)
   }
   const raw = (patch && typeof patch === 'object' ? { ...patch } : {}) as Record<string, unknown>
-  if (raw.channel === 'auto') raw.channel = generateChannel()
   // id 是地址的一部分，改它等于换一个分组，所以只接受非 id 字段的更新。
   const endpoint = normalizeEndpoint({ ...raw, id }, previous)
   const endpoints = assertSingleStdio(groups.map((item) => (item.id === id ? endpoint : item)))
-  assertUniqueEndpointChannels(endpoints, globalChannel)
-  return { endpoint, endpoints }
-}
-
-export function rotateEndpointChannelRecord(
-  id: string,
-  groups: Endpoint[],
-  hasServer: (id: string) => boolean,
-  globalChannel: string
-): { endpoint: Endpoint; endpoints: Endpoint[] } {
-  const previous = groups.find((item) => item.id === id)
-  if (!previous) {
-    if (hasServer(id)) throw new Error(`${id} 是 MCP 自带出口，不支持分组凭证`)
-    throw new Error(`未找到分组：${id}`)
-  }
-  const endpoint = normalizeEndpoint({ id, channel: generateChannel() }, previous)
-  const endpoints = groups.map((item) => (item.id === id ? endpoint : item))
-  assertUniqueEndpointChannels(endpoints, globalChannel)
   return { endpoint, endpoints }
 }
 

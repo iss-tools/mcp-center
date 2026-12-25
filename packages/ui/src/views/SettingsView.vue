@@ -4,6 +4,8 @@ import {
   Activity,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Cloud,
   Copy,
   Globe,
@@ -23,6 +25,10 @@ import { useI18n } from '@/composables/useI18n'
 import type { McpProbeResult } from '@/lib/api'
 import { formatTime } from '@/lib/utils'
 import { getDesktopBridge } from '@/types'
+
+const emit = defineEmits<{
+  'open-auth': []
+}>()
 
 const center = useCenter()
 const { t } = useI18n()
@@ -227,6 +233,23 @@ const autoConnectValue = computed({
     autoConnectDraft.value = value
   }
 })
+
+const showMultiNodeGuide = ref(false)
+const relayGuideOrigin = computed(() => {
+  const raw =
+    ingress.value?.state === 'running' && ingress.value?.publicOrigin
+      ? ingress.value.publicOrigin
+      : relayUrlValue.value || 'http://127.0.0.1:8787'
+  try {
+    const parsed = new URL(raw)
+    if (parsed.protocol === 'ws:') parsed.protocol = 'http:'
+    else if (parsed.protocol === 'wss:') parsed.protocol = 'https:'
+    return parsed.origin
+  } catch {
+    return raw.replace(/\/+$/, '')
+  }
+})
+const relayGuideChannel = computed(() => (channelValue.value || '<channel>').trim())
 
 function regenerate(): void {
   if (!config.value) return
@@ -593,7 +616,16 @@ async function saveCustom(): Promise<void> {
             </Button>
             <Button variant="outline" size="sm" @click="rotateNow">{{ t('settings.channelRotate') }}</Button>
           </div>
-          <span class="mt-1.5 block text-[11px] text-muted-foreground">{{ t('settings.channelHint') }}</span>
+          <span class="mt-1.5 block text-[11px] text-muted-foreground">
+            {{ t('settings.channelHint') }}
+            <button
+              type="button"
+              class="ml-1 underline underline-offset-2 hover:text-foreground"
+              @click="emit('open-auth')"
+            >
+              前往「凭证与授权」管理 API Key / OAuth
+            </button>
+          </span>
         </label>
 
         <div class="flex items-center justify-between rounded-lg border px-4 py-3">
@@ -616,6 +648,82 @@ async function saveCustom(): Promise<void> {
             <Unplug class="h-3.5 w-3.5" />
             {{ t('settings.disconnect') }}
           </Button>
+        </div>
+
+        <div class="rounded-lg border border-dashed bg-secondary/20 lg:col-span-2">
+          <button
+            type="button"
+            class="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-xs font-medium text-foreground"
+            @click="showMultiNodeGuide = !showMultiNodeGuide"
+          >
+            <span>{{ t('settings.multiNodeTitle') }}</span>
+            <component
+              :is="showMultiNodeGuide ? ChevronDown : ChevronRight"
+              class="h-3.5 w-3.5 text-muted-foreground"
+            />
+          </button>
+          <div
+            v-if="showMultiNodeGuide"
+            class="space-y-3 border-t px-4 py-3 text-[11px] leading-relaxed text-muted-foreground"
+          >
+            <ol class="list-decimal space-y-1.5 pl-4">
+              <li>{{ t('settings.multiNodeStep1') }}</li>
+              <li>{{ t('settings.multiNodeStep2') }}</li>
+              <li>{{ t('settings.multiNodeStep3') }}</li>
+              <li>{{ t('settings.multiNodeStep4') }}</li>
+            </ol>
+            <div class="space-y-1.5 rounded-md border bg-background p-3">
+              <div class="flex items-center justify-between gap-2">
+                <code class="mono break-all text-[11px] text-foreground"
+                  >{{ relayGuideOrigin }}/c/{{ relayGuideChannel }}/mcp/all</code
+                >
+                <Button
+                  variant="outline"
+                  size="sm"
+                  class="h-6 px-2 text-[10px]"
+                  @click="
+                    center.copyText(`${relayGuideOrigin}/c/${relayGuideChannel}/mcp/all`, t('common.copiedAddress'))
+                  "
+                >
+                  <Copy class="h-3 w-3" />
+                </Button>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <code class="mono break-all text-[11px] text-foreground"
+                  >{{ relayGuideOrigin }}/c/{{ relayGuideChannel }}/files/&lt;id&gt;</code
+                >
+                <Button
+                  variant="outline"
+                  size="sm"
+                  class="h-6 px-2 text-[10px]"
+                  @click="
+                    center.copyText(`${relayGuideOrigin}/c/${relayGuideChannel}/files/`, t('common.copiedAddress'))
+                  "
+                >
+                  <Copy class="h-3 w-3" />
+                </Button>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <code class="mono break-all text-[11px] text-foreground"
+                  >{{ relayGuideOrigin }}/c/{{ relayGuideChannel }}/api/v1/files</code
+                >
+                <Button
+                  variant="outline"
+                  size="sm"
+                  class="h-6 px-2 text-[10px]"
+                  @click="
+                    center.copyText(
+                      `${relayGuideOrigin}/c/${relayGuideChannel}/api/v1/files`,
+                      t('common.copiedAddress')
+                    )
+                  "
+                >
+                  <Copy class="h-3 w-3" />
+                </Button>
+              </div>
+            </div>
+            <p>{{ t('settings.multiNodeHint') }}</p>
+          </div>
         </div>
       </div>
 

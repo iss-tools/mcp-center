@@ -29,6 +29,8 @@ export interface WebSearchInput {
   query: string
   provider?: string
   maxResults?: number
+  site?: string | string[]
+  timeRange?: 'day' | 'week' | 'month' | 'year'
   excludeDomains?: string[]
   cutoffLimit?: number
 }
@@ -167,10 +169,41 @@ export function buildProviderConfigs(env: NodeJS.ProcessEnv = process.env): {
   return { providers, defaultProviderId, fallbackProviderIds }
 }
 
+const managerCache = new Map<string, WebSearchManager>()
+const MAX_CACHED_MANAGERS = 8
+
+function managerFingerprint(env: NodeJS.ProcessEnv | undefined, timeoutMs?: number, maxOutputChars?: number): string {
+  const e = env ?? process.env
+  const relevantKeys = [
+    'BING_SEARCH_API_KEY',
+    'SEARXNG_URL',
+    'SEARXNG_USERNAME',
+    'SEARXNG_PASSWORD',
+    'SEARXNG_ENGINES',
+    'TAVILY_API_KEY',
+    'GOOGLE_SEARCH_API_KEY',
+    'GOOGLE_SEARCH_CX',
+    'EXA_API_KEY',
+    'JINA_API_KEY',
+    'BOCHA_API_KEY',
+    'ZHIPU_API_KEY',
+    'MCP_WEB_SEARCH_PROVIDER',
+    'MCP_WEB_SEARCH_FALLBACKS'
+  ]
+  return JSON.stringify({
+    env: relevantKeys.map((k) => [k, e[k] ?? '']),
+    timeoutMs: timeoutMs ?? 15_000,
+    maxOutputChars: maxOutputChars ?? 8_000
+  })
+}
+
 export function createWebSearchManager(ctx: WebContext = {}): WebSearchManager {
   if (ctx.manager) return ctx.manager
+  const key = managerFingerprint(ctx.env, ctx.timeoutMs, ctx.maxOutputChars)
+  const cached = managerCache.get(key)
+  if (cached) return cached
   const { providers, defaultProviderId, fallbackProviderIds } = buildProviderConfigs(ctx.env)
-  return new WebSearchManager({
+  const created = new WebSearchManager({
     defaultProviderId,
     defaultReaderProviderId: 'direct',
     providers,
@@ -184,6 +217,12 @@ export function createWebSearchManager(ctx: WebContext = {}): WebSearchManager {
       timeoutMs: ctx.timeoutMs ?? 20_000
     }
   })
+  if (managerCache.size >= MAX_CACHED_MANAGERS) {
+    const firstKey = managerCache.keys().next().value
+    if (firstKey !== undefined) managerCache.delete(firstKey)
+  }
+  managerCache.set(key, created)
+  return created
 }
 
 export async function webSearch(input: WebSearchInput, ctx: WebContext = {}): Promise<WebSearchOutput> {
@@ -193,6 +232,8 @@ export async function webSearch(input: WebSearchInput, ctx: WebContext = {}): Pr
   const response = await manager.search(query, {
     ...(input.provider ? { providerId: input.provider } : {}),
     ...(input.maxResults ? { maxResults: input.maxResults } : {}),
+    ...(input.site ? { site: input.site } : {}),
+    ...(input.timeRange ? { timeRange: input.timeRange } : {}),
     ...(input.excludeDomains?.length ? { excludeDomains: input.excludeDomains } : {}),
     ...(input.cutoffLimit ? { cutoffLimit: input.cutoffLimit } : {})
   })

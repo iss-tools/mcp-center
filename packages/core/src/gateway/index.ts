@@ -1,6 +1,5 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import {
-  endpointAllowsTool,
   principalAllowsTool,
   principalHasScope,
   sanitizeArguments,
@@ -125,9 +124,6 @@ export class Gateway {
     // 客户端拿到的是出口的工具清单，越界调用必须在这里挡住而不是靠客户端自觉。
     if (view && !view.sources.includes(entry.id)) {
       return fail(`工具 ${parsed.tool} 不属于出口 ${view.endpoint.id}`)
-    }
-    if (view && !endpointAllowsTool(view.endpoint, parsed.tool, entry.id)) {
-      return fail(`工具 ${parsed.tool} 被子出口 ${view.endpoint.id} 的过滤规则排除`)
     }
     if (options?.principal) {
       if (!principalHasScope(options.principal, 'invoke')) {

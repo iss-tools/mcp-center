@@ -216,6 +216,26 @@ MCP Center is not limited to your laptop — you can deploy it directly on a **r
   2. **Private Overlay Network (Tailscale / WireGuard / LAN)**: Bind `MCP_CENTER_UI_HOST=0.0.0.0` and allowlist your private host/IP via `MCP_CENTER_ALLOWED_HOSTS` and `MCP_CENTER_ALLOWED_ORIGINS`.
   3. **Cloudflare Tunnel / Reverse Proxy (Web AI &amp; Mobile Access)**: Use built-in Cloudflare Quick/Named Tunnels or Nginx/Caddy with TLS + authentication, paired with `ask` approval rules for all write, shell, and `git push` operations.
 
+## Multi-Node &amp; Shared Relay Setup
+
+When running multiple `mcp-center` instances across different machines, they can share a single standalone relay (`apps/worker`) with per-node `channel` isolation and cross-machine HTTP/file forwarding:
+
+1. **Start the shared relay** (hub host or VPS):
+   ```bash
+   docker compose --profile relay up -d
+   ```
+   By default it listens on host port `8788` (override with `MCP_CENTER_STANDALONE_RELAY_PORT`; bind host via `MCP_CENTER_BIND_HOST`). Pass `RELAY_DAEMON_SECRET` when running `apps/worker` (or in your container environment) to require a shared secret on daemon WebSocket upgrades, and place a TLS reverse proxy or Cloudflare Tunnel in front for internet access.
+2. **Connect each `mcp-center` node**:
+   - Export the same `RELAY_DAEMON_SECRET` on every node that registers with the shared relay.
+   - In the console under **Connection Settings → Relay & Tunnel**, change **Relay URL** (`relayUrl`) to the shared relay origin (`<relay-origin>`), keep auto-connect enabled, and save.
+3. **Keep each node's `channel` unique**: Each machine uses its own channel identifier (8–64 chars: letters, digits, `_`, `-`) so multiple nodes share one relay without colliding.
+4. **Route MCP and file requests via `/c/<channel>/...`**:
+   - **MCP endpoint**: `<relay-origin>/c/<channel>/mcp/<endpointId>` (e.g. `/mcp/all`, `/mcp/files`)
+   - **Signed file downloads (supports `Range` 206)**: `<relay-origin>/c/<channel>/files/<id>`
+   - **File upload & metadata API**: `<relay-origin>/c/<channel>/api/v1/files` (`POST` upload / `GET` metadata)
+
+> When exposed publicly, `channel` only handles tunnel routing—configure API Keys or OAuth 2.1 in each node's **Connect & API → Credentials & Auth** tab for client authentication.
+
 ## Privacy &amp; Security
 
 MCP Center is designed around **local-first data sovereignty** and **defense-in-depth** so your source code, credentials, and execution environment stay under your control:

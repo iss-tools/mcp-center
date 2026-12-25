@@ -77,53 +77,10 @@ describe('RelayRoom', () => {
     await Promise.all(inflight)
   })
 
-  it('通过 welcome 和 aliases 同步分组独立凭证映射，断开时自动清理', () => {
-    const snapshots: Array<Record<string, string>> = []
-    const room = new RelayRoom('main-channel-001', (_r, aliases) => {
-      snapshots.push(Object.fromEntries(aliases))
-    })
+  it('socket 触发 error 时立即终止连接并以 503 结束在途请求（不误报 504 超时）', async () => {
+    const room = new RelayRoom('err-channel-0001')
     const socket = new FakeSocket()
     room.attach(socket as unknown as WebSocket, '/ws')
-
-    socket.emit(
-      'message',
-      JSON.stringify({
-        type: 'welcome',
-        workspace: '/ws',
-        aliases: {
-          'group-token-1234': 'readonly',
-          'main-channel-001': 'all', // 与主频道冲突会被忽略
-          short: 'coding' // 非法 channel 会被忽略
-        }
-      })
-    )
-    expect(snapshots.at(-1)).toEqual({ 'group-token-1234': 'readonly' })
-
-    // 轮换凭证后通过 aliases 消息热更新
-    socket.emit(
-      'message',
-      JSON.stringify({
-        type: 'aliases',
-        aliases: { 'group-token-5678': 'readonly' }
-      })
-    )
-    expect(snapshots.at(-1)).toEqual({ 'group-token-5678': 'readonly' })
-
-    // 断开连接时清空别名
-    socket.emit('close')
-    expect(snapshots.at(-1)).toEqual({})
-    room.close()
-  })
-
-  it('socket 触发 error 时立即清理别名、终止连接并以 503 结束在途请求（不误报 504 超时）', async () => {
-    const snapshots: Array<Record<string, string>> = []
-    const room = new RelayRoom('err-channel-0001', (_r, aliases) => {
-      snapshots.push(Object.fromEntries(aliases))
-    })
-    const socket = new FakeSocket()
-    room.attach(socket as unknown as WebSocket, '/ws')
-    socket.emit('message', JSON.stringify({ type: 'aliases', aliases: { 'alias-token-0001': 'readonly' } }))
-    expect(snapshots.at(-1)).toEqual({ 'alias-token-0001': 'readonly' })
 
     const pending = room.forward({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
     socket.emit('error', new Error('boom'))
@@ -131,32 +88,8 @@ describe('RelayRoom', () => {
 
     const result = await pending
     expect(socket.terminated).toBe(true)
-    expect(snapshots.at(-1)).toEqual({})
     expect(result.status).toBe(503)
     expect(String((result.body as { error?: string })?.error)).toContain('断开')
-    room.close()
-  })
-
-  it('替换连接时清空旧别名，且单房间别名数量上限为 100', () => {
-    const snapshots: Array<Record<string, string>> = []
-    const room = new RelayRoom('cap-channel-0001', (_r, aliases) => {
-      snapshots.push(Object.fromEntries(aliases))
-    })
-    const first = new FakeSocket()
-    const second = new FakeSocket()
-    room.attach(first as unknown as WebSocket, '/ws')
-
-    const many: Record<string, string> = {}
-    for (let i = 0; i < 150; i += 1) {
-      many[`alias-cap-${String(i).padStart(4, '0')}`] = 'readonly'
-    }
-    first.emit('message', JSON.stringify({ type: 'aliases', aliases: many }))
-    expect(room.aliases.size).toBe(100)
-
-    // 替换 socket 时清空旧别名
-    room.attach(second as unknown as WebSocket, '/ws2')
-    expect(room.aliases.size).toBe(0)
-    expect(snapshots.at(-1)).toEqual({})
     room.close()
   })
 
@@ -173,6 +106,40 @@ describe('RelayRoom', () => {
     socket.bufferedAmount = 9 * 1024 * 1024
     const overloaded = await room.forward({ jsonrpc: '2.0', id: 2, method: 'ping' })
     expect(overloaded.status).toBe(503)
+    room.close()
+  })
+
+  it('forward 透传鉴权请求头并保留中心返回的 401/403 状态码与响应头', async () => {
+    const room = new RelayRoom('auth-channel-001')
+    const socket = new FakeSocket()
+    room.attach(socket as unknown as WebSocket, '/ws')
+
+    const pending = room.forward({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, 'coding', {
+      authorization: 'Bearer mc_secret'
+    })
+    const sentFrame = JSON.parse(socket.sent[1]!) as {
+      rid: string
+      endpoint?: string
+      headers?: { authorization?: string }
+    }
+    expect(sentFrame.endpoint).toBe('coding')
+    expect(sentFrame.headers?.authorization).toBe('Bearer mc_secret')
+
+    socket.emit(
+      'message',
+      JSON.stringify({
+        type: 'response',
+        rid: sentFrame.rid,
+        httpStatus: 401,
+        httpHeaders: { 'www-authenticate': 'Bearer realm="mcp-center"' },
+        payload: { error: '无效凭证' }
+      })
+    )
+
+    const result = await pending
+    expect(result.status).toBe(401)
+    expect(result.headers?.['www-authenticate']).toBe('Bearer realm="mcp-center"')
+    expect(result.body).toEqual({ error: '无效凭证' })
     room.close()
   })
 })

@@ -25,8 +25,8 @@ export interface GatewayServerOptions {
   sessionId?: string | (() => string | undefined)
   /** 客户端通过请求头或查询参数显式附带的初始工作区目录。 */
   initialRoots?: string[]
-  /** 认证通过后的调用主体，用于按凭证过滤工具与审计。 */
-  principal?: AuthPrincipal
+  /** 认证通过后的调用主体（支持 getter，确保会话内权限修改实时生效）。 */
+  principal?: AuthPrincipal | (() => AuthPrincipal | undefined)
 }
 
 function resolveView(view?: ViewProvider): ToolView | undefined {
@@ -35,6 +35,10 @@ function resolveView(view?: ViewProvider): ToolView | undefined {
 
 function resolveSessionId(sessionId?: string | (() => string | undefined)): string | undefined {
   return typeof sessionId === 'function' ? sessionId() : sessionId
+}
+
+function resolvePrincipal(principal?: AuthPrincipal | (() => AuthPrincipal | undefined)): AuthPrincipal | undefined {
+  return typeof principal === 'function' ? principal() : principal
 }
 
 /**
@@ -124,10 +128,11 @@ export function createGatewayServer(
   })
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: runtime.gateway.listTools(fresh(), options?.principal).map((tool) => ({
+    tools: runtime.gateway.listTools(fresh(), resolvePrincipal(options?.principal)).map((tool) => ({
       name: tool.qualified,
       description: tool.description,
       inputSchema: tool.inputSchema as { type: 'object' } & Record<string, unknown>,
+      ...(tool.outputSchema ? { outputSchema: tool.outputSchema as { type: 'object' } & Record<string, unknown> } : {}),
       annotations: tool.annotations as never
     }))
   }))
@@ -141,7 +146,7 @@ export function createGatewayServer(
       sessionId: resolveSessionId(options?.sessionId),
       clientRoots: effectiveRoots.length > 0 ? effectiveRoots : undefined,
       cwd: effectiveRoots[0],
-      principal: options?.principal
+      principal: resolvePrincipal(options?.principal)
     })
   })
 

@@ -4,15 +4,18 @@ import os from 'node:os'
 import path from 'node:path'
 import {
   CONFIG_VERSION,
+  DEFAULT_TEMP_STORAGE_CONFIG,
   SUPPORTED_LOCALE_CODES,
   defaultEndpoints,
   normalizeApiKeys,
+  normalizeEndpointAuth,
   normalizeEndpoints,
   normalizePublicOrigin,
   type AppConfig,
   type IngressConfig,
   type IngressMode,
   type LocalePreference,
+  type TempStorageConfig,
   type ThemeMode
 } from '@iss-ai/mcp-center-shared'
 import { configPath } from '@iss-ai/mcp-center-shared/node'
@@ -81,6 +84,21 @@ function normalizeLocale(value: unknown, fallback: LocalePreference): LocalePref
 function normalizeTheme(value: unknown, fallback: ThemeMode): ThemeMode {
   if (typeof value === 'string' && THEME_MODES.includes(value as ThemeMode)) return value as ThemeMode
   return fallback
+}
+
+function normalizeTempStorage(value: unknown, fallback?: TempStorageConfig): TempStorageConfig {
+  const base: TempStorageConfig = { ...DEFAULT_TEMP_STORAGE_CONFIG, ...(fallback ?? {}) }
+  const raw = (value && typeof value === 'object' ? value : {}) as Partial<TempStorageConfig>
+  const dir = typeof raw.dir === 'string' ? raw.dir.trim() : base.dir
+  return {
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : base.enabled,
+    dir,
+    uploadTtlMs: clampNumber(raw.uploadTtlMs, base.uploadTtlMs, 60_000, 30 * 86_400_000),
+    artifactTtlMs: clampNumber(raw.artifactTtlMs, base.artifactTtlMs, 60_000, 30 * 86_400_000),
+    cleanupIntervalMs: clampNumber(raw.cleanupIntervalMs, base.cleanupIntervalMs, 60_000, 86_400_000),
+    maxUploadBytes: clampNumber(raw.maxUploadBytes, base.maxUploadBytes, 1024, 500 * 1024 * 1024),
+    maxTotalBytes: clampNumber(raw.maxTotalBytes, base.maxTotalBytes, 1024 * 1024, 50 * 1024 * 1024 * 1024)
+  }
 }
 
 /**
@@ -156,6 +174,7 @@ export function defaultConfig(ctx: ConfigContext, workspace = resolveDefaultWork
     mcpProbeTimeoutMs: 10_000,
     relayTimeoutMs: 150_000,
     maxOutputChars: 30_000,
+    tempStorage: { ...DEFAULT_TEMP_STORAGE_CONFIG },
     servers: defaultServers(now, ctx.builtins),
     endpoints: defaultEndpoints(now),
     ingress: { mode: 'local', publicOrigin: '' },
@@ -196,6 +215,9 @@ export function normalizeConfig(input: unknown, fallback: AppConfig, ctx: Config
   )
   const relayUrl = normalizeRelayUrl(raw.relayUrl, fallback.relayUrl)
   const ingress = normalizeIngress(raw.ingress ?? fallback.ingress, fallback.ingress)
+  const defaultExitAuth = Object.prototype.hasOwnProperty.call(raw, 'defaultExitAuth')
+    ? normalizeEndpointAuth(raw.defaultExitAuth, fallback.defaultExitAuth)
+    : fallback.defaultExitAuth
 
   return {
     version: CONFIG_VERSION,
@@ -213,10 +235,12 @@ export function normalizeConfig(input: unknown, fallback: AppConfig, ctx: Config
     mcpProbeTimeoutMs: clampNumber(raw.mcpProbeTimeoutMs, fallback.mcpProbeTimeoutMs, 1_000, 120_000),
     relayTimeoutMs: clampNumber(raw.relayTimeoutMs, fallback.relayTimeoutMs, 5_000, 600_000),
     maxOutputChars: clampNumber(raw.maxOutputChars, fallback.maxOutputChars, 2_000, 200_000),
+    tempStorage: normalizeTempStorage(raw.tempStorage, fallback.tempStorage),
     servers,
     ...(removedBuiltins ? { removedBuiltins } : {}),
     endpoints,
     ingress,
+    ...(defaultExitAuth ? { defaultExitAuth } : {}),
     apiKeys: normalizeApiKeys(raw.apiKeys ?? fallback.apiKeys),
     plugins,
     createdAt: typeof raw.createdAt === 'string' && raw.createdAt.trim() ? raw.createdAt : fallback.createdAt,

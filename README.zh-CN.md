@@ -216,6 +216,26 @@ MCP Center 不仅适合个人本机使用，也可以直接部署在 **远程 Li
   2. **私有组网（Tailscale / WireGuard / 内网）**：远端设置 `MCP_CENTER_UI_HOST=0.0.0.0`，并通过 `MCP_CENTER_ALLOWED_HOSTS` 与 `MCP_CENTER_ALLOWED_ORIGINS` 精确放行内网主机名或 IP。
   3. **Cloudflare 隧道 / 反向代理（网页 AI 与移动办公）**：使用内置 Cloudflare 临时/命名隧道或 Nginx/Caddy（配合 TLS 与鉴权），建议同时对写入、Shell 执行与 `git push` 开启 `ask` 实时人工审批。
 
+## 多节点与共享中继配置
+
+多台机器部署各自独立的 `mcp-center` 时，可以共用同一个独立中继服务（`apps/worker`），通过 `channel` 实现房间隔离与跨机器转发：
+
+1. **启动共享中继**（中心节点或 VPS）：
+   ```bash
+   docker compose --profile relay up -d
+   ```
+   默认监听宿主机 `8788` 端口（可通过 `MCP_CENTER_STANDALONE_RELAY_PORT` 调整，监听地址由 `MCP_CENTER_BIND_HOST` 控制）。直接运行 `apps/worker` 或在容器中透传 `RELAY_DAEMON_SECRET` 环境变量即可启用守护进程连接鉴权；如需对外访问，请在该端口前挂载 TLS 反向代理或 Cloudflare Tunnel。
+2. **连接各 `mcp-center` 节点**：
+   - 在各节点的环境变量中设置与中继一致的 `RELAY_DAEMON_SECRET`。
+   - 在控制台「连接设置 → 中继与隧道」中，将「中继地址（`relayUrl`）」改为共享中继地址（如 `<relay-origin>`），保持「自动连接」开启后保存。
+3. **保持 `channel` 唯一**：每台机器生成或指定独立的「中继频道标识」（长度 8–64，仅含字母、数字、`_`、`-`），多个节点即可共用同一中继而互不干扰。
+4. **按 `/c/<channel>/...` 路由访问与文件传输**：
+   - **MCP 出口**：`<relay-origin>/c/<channel>/mcp/<endpointId>`（如 `/mcp/all`、`/mcp/files`）
+   - **签名文件下载（支持 `Range` 206 分段）**：`<relay-origin>/c/<channel>/files/<id>`
+   - **文件上传与元数据 API**：`<relay-origin>/c/<channel>/api/v1/files`（`POST` 上传 / `GET` 查询）
+
+> 公网暴露场景下，`channel` 仅用于隧道路由，请在各节点的「连接与 API → 凭证与授权」中启用 API Key 或 OAuth 2.1 进行客户端鉴权。
+
 ## 隐私与安全
 
 MCP Center 坚持 **本机/自托管数据主权** 与 **纵深防御** 设计，确保你的源代码、凭证与执行环境始终掌握在自己手中：

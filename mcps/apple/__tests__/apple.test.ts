@@ -5,19 +5,32 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   appleToolMap,
   appleToolsSchema,
+  calendarCreateEvent,
+  calendarDeleteEvent,
   calendarListEvents,
   calendarSearch,
+  calendarUpdateEvent,
   contactsSearch,
   keynoteExport,
   keynoteRead,
+  mailCreateDraft,
+  mailMarkMessage,
   mailSearch,
+  notesAppend,
+  notesCreate,
+  notesDelete,
   notesListFolders,
   notesSearch,
+  notesUpdate,
+  numbersListTemplates,
   numbersRead,
   numbersSearch,
+  pagesListTemplates,
   pagesRead,
   parseA1Range,
   remindersCreateReminder,
+  remindersUpdateReminder,
+  resolveLocalPath,
   type AppleRunner
 } from '../src/index.js'
 
@@ -48,8 +61,8 @@ describe('mcps/apple 工具集', () => {
   }
 
   it('导出的 schema 与 toolMap 一一对应且覆盖 8 大 Apple 模块', () => {
-    expect(appleToolsSchema.length).toBe(54)
-    expect(Object.keys(appleToolMap).length).toBe(54)
+    expect(appleToolsSchema.length).toBe(65)
+    expect(Object.keys(appleToolMap).length).toBe(65)
     for (const prefix of [
       'numbers_',
       'pages_',
@@ -174,5 +187,142 @@ describe('mcps/apple 工具集', () => {
     const people = await contactsSearch({ query: 'alice' }, { runner })
     expect(people.count).toBe(1)
     expect(people.contacts[0]?.name).toBe('Alice Chen')
+  })
+
+  it('支持备忘录创建/追加、日历创建/更新、邮件附件草稿与软链逃逸防护', async () => {
+    const attFile = makeTempFile('report.pdf')
+    const runner = createMockRunner({
+      runAppleScript: vi.fn(async (script) => {
+        if (script.includes('make new note')) return 'note-1|||Meeting Notes|||2026-12-24T10:00:00'
+        if (script.includes('set body of n')) return 'Meeting Notes|||2026-12-24T10:05:00'
+        return 'ok'
+      }),
+      runJxa: vi.fn(async (script) => {
+        if (script.includes('cal.events.push')) {
+          return JSON.stringify({
+            uid: 'ev-new',
+            calendar: 'Work',
+            summary: 'Release Review',
+            start: '2026-12-25T02:00:00.000Z',
+            end: '2026-12-25T03:00:00.000Z',
+            allDay: false,
+            location: 'Room A',
+            description: '',
+            created: true
+          })
+        }
+        return JSON.stringify({
+          uid: 'ev-new',
+          calendar: 'Work',
+          summary: 'Release Review v2',
+          start: '2026-12-25T02:00:00.000Z',
+          end: '2026-12-25T03:30:00.000Z',
+          allDay: false,
+          location: 'Room B',
+          description: '',
+          updated: true
+        })
+      })
+    })
+
+    const created = await notesCreate({ title: 'Meeting Notes', body: 'Line 1' }, { runner })
+    expect(created.created).toBe(true)
+    const appended = await notesAppend({ id: 'note-1', text: 'Line 2' }, { runner })
+    expect(appended.appended).toBe(true)
+
+    const ev = await calendarCreateEvent(
+      { summary: 'Release Review', start: '2026-12-25T02:00:00Z', end: '2026-12-25T03:00:00Z' },
+      { runner }
+    )
+    expect(ev.created).toBe(true)
+    const updated = await calendarUpdateEvent({ uid: 'ev-new', summary: 'Release Review v2' }, { runner })
+    expect(updated.updated).toBe(true)
+
+    const draft = await mailCreateDraft(
+      { to: ['a@example.test'], subject: 'Report', body: 'See attached', attachments: [attFile] },
+      { runner }
+    )
+    expect(draft.attachments?.length).toBe(1)
+
+    const linkPath = path.join(os.tmpdir(), `mcp-apple-symlink-${Date.now()}`)
+    fs.symlinkSync('/etc/hosts', linkPath)
+    tempFiles.push(linkPath)
+    expect(() => resolveLocalPath(linkPath, { mustExist: true })).toThrow(/不在允许目录/)
+  })
+
+  it('新增模板发现与 Notes/Mail/Calendar/Reminders CRUD 补齐工具正常工作', async () => {
+    const runner = createMockRunner({
+      runAppleScript: vi.fn(async (script) => {
+        if (script.includes('tell application "Numbers"') && script.includes('every template')) {
+          return 'Blank|||Personal Budget|||Invoice'
+        }
+        if (script.includes('tell application "Pages"') && script.includes('every template')) {
+          return 'Blank|||Essay|||Resume'
+        }
+        if (script.includes('tell application "Notes"') && script.includes('delete n')) {
+          return 'Old Note'
+        }
+        if (script.includes('tell application "Notes"')) {
+          return 'Updated Note|||2026-12-24T12:00:00'
+        }
+        if (script.includes('tell application "Mail"')) {
+          return 'true|||true'
+        }
+        return ''
+      }),
+      runJxa: vi.fn(async (script) => {
+        if (script.includes('Application("Calendar")') && script.includes('app.delete(target)')) {
+          return JSON.stringify({ uid: 'ev-del', calendar: 'Work', summary: 'Canceled Sync', deleted: true })
+        }
+        if (script.includes('Application("Reminders")')) {
+          return JSON.stringify({
+            id: 'rem-1',
+            list: 'Inbox',
+            name: 'Buy oat milk',
+            body: '2 cartons',
+            completed: false,
+            priority: 1,
+            dueDate: null,
+            updated: true
+          })
+        }
+        return '{}'
+      })
+    })
+
+    const numTpls = await numbersListTemplates({}, { runner })
+    expect(numTpls.count).toBe(3)
+    expect(numTpls.templates).toContain('Personal Budget')
+
+    const pageTpls = await pagesListTemplates({}, { runner })
+    expect(pageTpls.count).toBe(3)
+    expect(pageTpls.templates).toContain('Resume')
+
+    await expect(notesUpdate({ id: 'note-1' }, { runner })).rejects.toThrow(/title.*body/)
+    const nUpd = await notesUpdate({ id: 'note-1', title: 'Updated Note', body: 'New body' }, { runner })
+    expect(nUpd.updated).toBe(true)
+    expect(nUpd.title).toBe('Updated Note')
+
+    const nDel = await notesDelete({ id: 'note-1' }, { runner })
+    expect(nDel.deleted).toBe(true)
+    expect(nDel.title).toBe('Old Note')
+
+    await expect(mailMarkMessage({ messageId: 'm-1' }, { runner })).rejects.toThrow(/read.*flagged/)
+    const mMark = await mailMarkMessage({ messageId: 'm-1', read: true, flagged: true, account: 'iCloud' }, { runner })
+    expect(mMark.updated).toBe(true)
+    expect(mMark.read).toBe(true)
+    expect(mMark.flagged).toBe(true)
+
+    const calDel = await calendarDeleteEvent({ uid: 'ev-del', calendar: 'Work' }, { runner })
+    expect(calDel.deleted).toBe(true)
+    expect(calDel.summary).toBe('Canceled Sync')
+
+    await expect(remindersUpdateReminder({ id: 'rem-1' }, { runner })).rejects.toThrow(/至少需要提供/)
+    const remUpd = await remindersUpdateReminder(
+      { id: 'rem-1', title: 'Buy oat milk', notes: '2 cartons', dueDate: null, priority: 1 },
+      { runner }
+    )
+    expect(remUpd.updated).toBe(true)
+    expect(remUpd.dueDate).toBeNull()
   })
 })

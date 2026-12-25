@@ -10,10 +10,22 @@ import {
   statSpotlightPaths,
   type AppleContext
 } from '../runner.js'
+import type {
+  AppleFileSearchResult,
+  NumbersAddSheetResult,
+  NumbersCreateResult,
+  NumbersExportResult,
+  NumbersGetFormulasResult,
+  NumbersInfoResult,
+  NumbersListSheetsResult,
+  NumbersListTemplatesResult,
+  NumbersReadResult,
+  NumbersRemoveSheetResult,
+  NumbersSheetSummary,
+  NumbersWriteResult
+} from '../types.js'
 
-function parseSheetList(
-  raw: string
-): Array<{ name: string; tables: Array<{ name: string; rowCount: number; columnCount: number }> }> {
+function parseSheetList(raw: string): NumbersSheetSummary[] {
   if (!raw) return []
   return raw
     .split('###')
@@ -38,7 +50,10 @@ function parseSheetList(
     .filter((x): x is NonNullable<typeof x> => x !== null)
 }
 
-export async function numbersSearch(input: { query: string; limit?: number }, ctx: AppleContext = {}) {
+export async function numbersSearch(
+  input: { query: string; limit?: number },
+  ctx: AppleContext = {}
+): Promise<AppleFileSearchResult> {
   const sanitized = sanitizeMdfindQuery(input.query)
   const limit = input.limit ?? 20
   const runner = getRunner(ctx)
@@ -51,7 +66,7 @@ export async function numbersSearch(input: { query: string; limit?: number }, ct
   return { count: Math.min(paths.length, limit), files: statSpotlightPaths(paths, limit) }
 }
 
-export async function numbersInfo(input: { file: string }, ctx: AppleContext = {}) {
+export async function numbersInfo(input: { file: string }, ctx: AppleContext = {}): Promise<NumbersInfoResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   const escaped = escapeAppleScript(resolved)
   const script = `
@@ -79,7 +94,10 @@ end tell`
   }
 }
 
-export async function numbersListSheets(input: { file: string }, ctx: AppleContext = {}) {
+export async function numbersListSheets(
+  input: { file: string },
+  ctx: AppleContext = {}
+): Promise<NumbersListSheetsResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   const escaped = escapeAppleScript(resolved)
   const script = `
@@ -117,7 +135,7 @@ end joinList`
 export async function numbersRead(
   input: { file: string; sheet?: string; table?: string; range: string },
   ctx: AppleContext = {}
-) {
+): Promise<NumbersReadResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   const parsed = parseA1Range(input.range)
   const cellCount = (parsed.endRow - parsed.startRow + 1) * (parsed.endCol - parsed.startCol + 1)
@@ -157,13 +175,13 @@ res;`
   const raw = await runInLane(OPERATION_PROFILES.numbers, () =>
     getRunner(ctx).runJxa(script, { timeoutMs: ctx.timeoutMs ?? 30_000, appName: 'Numbers' })
   )
-  return JSON.parse(raw)
+  return JSON.parse(raw) as NumbersReadResult
 }
 
 export async function numbersGetFormulas(
   input: { file: string; sheet?: string; table?: string; range: string },
   ctx: AppleContext = {}
-) {
+): Promise<NumbersGetFormulasResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   const parsed = parseA1Range(input.range)
   const cellCount = (parsed.endRow - parsed.startRow + 1) * (parsed.endCol - parsed.startCol + 1)
@@ -203,13 +221,13 @@ res;`
   const raw = await runInLane(OPERATION_PROFILES.numbers, () =>
     getRunner(ctx).runJxa(script, { timeoutMs: ctx.timeoutMs ?? 30_000, appName: 'Numbers' })
   )
-  return JSON.parse(raw)
+  return JSON.parse(raw) as NumbersGetFormulasResult
 }
 
 export async function numbersWrite(
   input: { file: string; data: unknown[][]; sheet?: string; table?: string; range?: string },
   ctx: AppleContext = {}
-) {
+): Promise<NumbersWriteResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   if (!Array.isArray(input.data) || input.data.length === 0) {
     throw new Error('写入数据 data 必须是非空二维数组')
@@ -239,13 +257,13 @@ JSON.stringify({ path: "${escapeJxa(resolved)}", cellsWritten: written, rows: da
   const raw = await runInLane(OPERATION_PROFILES.numbers, () =>
     getRunner(ctx).runJxa(script, { timeoutMs: ctx.timeoutMs ?? 30_000, appName: 'Numbers' })
   )
-  return JSON.parse(raw)
+  return JSON.parse(raw) as NumbersWriteResult
 }
 
 export async function numbersCreate(
   input: { file: string; data?: unknown[][]; template?: string },
   ctx: AppleContext = {}
-) {
+): Promise<NumbersCreateResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: false })
   const escaped = escapeAppleScript(resolved)
   const templateClause = input.template
@@ -264,12 +282,15 @@ end tell`
   )
   if (input.data && input.data.length > 0) {
     const written = await numbersWrite({ file: resolved, data: input.data }, ctx)
-    return { path: resolved, created: true, ...written }
+    return { ...written, path: resolved, created: true }
   }
   return { path: resolved, created: true }
 }
 
-export async function numbersAddSheet(input: { file: string; name: string }, ctx: AppleContext = {}) {
+export async function numbersAddSheet(
+  input: { file: string; name: string },
+  ctx: AppleContext = {}
+): Promise<NumbersAddSheetResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   const script = `
 tell application "Numbers"
@@ -287,7 +308,10 @@ end tell`
   return { path: resolved, sheet: input.name, added: true }
 }
 
-export async function numbersRemoveSheet(input: { file: string; name: string }, ctx: AppleContext = {}) {
+export async function numbersRemoveSheet(
+  input: { file: string; name: string },
+  ctx: AppleContext = {}
+): Promise<NumbersRemoveSheetResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   const script = `
 tell application "Numbers"
@@ -308,7 +332,7 @@ end tell`
 export async function numbersExport(
   input: { file: string; format: 'csv' | 'pdf' | 'xlsx'; dest?: string },
   ctx: AppleContext = {}
-) {
+): Promise<NumbersExportResult> {
   const resolved = resolveLocalPath(input.file, { workspace: ctx.workspace, mustExist: true })
   const dest = input.dest
     ? resolveLocalPath(input.dest, { workspace: ctx.workspace, mustExist: false })
@@ -329,4 +353,27 @@ end tell`
     getRunner(ctx).runAppleScript(script, { timeoutMs: ctx.timeoutMs ?? 30_000, appName: 'Numbers' })
   )
   return { path: dest, format: input.format }
+}
+
+export async function numbersListTemplates(
+  _input: Record<string, never>,
+  ctx: AppleContext = {}
+): Promise<NumbersListTemplatesResult> {
+  const script = `
+tell application "Numbers"
+  set tplNames to name of every template
+  set oldDelim to AppleScript's text item delimiters
+  set AppleScript's text item delimiters to "|||"
+  set resultText to tplNames as string
+  set AppleScript's text item delimiters to oldDelim
+  return resultText
+end tell`
+  const raw = await runInLane(OPERATION_PROFILES.numbers, () =>
+    getRunner(ctx).runAppleScript(script, { timeoutMs: ctx.timeoutMs ?? 20_000, appName: 'Numbers' })
+  )
+  const templates = raw
+    .split('|||')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  return { count: templates.length, templates }
 }

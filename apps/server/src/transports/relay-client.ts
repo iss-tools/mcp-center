@@ -1,11 +1,22 @@
+import fs from 'node:fs/promises'
+import type http from 'node:http'
+import { Readable } from 'node:stream'
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js'
-import { parseRelayEndpoint } from '@iss-ai/mcp-center-shared'
+import {
+  effectiveEndpointAuth,
+  parseRelayEndpoint,
+  principalAllowsEndpoint,
+  type AuthPrincipal
+} from '@iss-ai/mcp-center-shared'
 import { VERSION } from '@iss-ai/mcp-center-shared/node'
 import type { CenterRuntime } from '@iss-ai/mcp-center-core'
 import { WebSocket } from 'ws'
+import { dispatchApiV1 } from '../api-v1/index.js'
+import { extractTokenFromHeaders, resolveRequestPrincipal } from '../auth.js'
 import { createGatewayServer, notifyToolListChanged } from '../mcp/gateway-server.js'
+import type { McpOAuthServer } from '../oauth/server.js'
 
 const HEARTBEAT_INTERVAL_MS = 20_000
 const HEARTBEAT_TIMEOUT_MS = 55_000
@@ -35,40 +46,77 @@ class RelayTransport implements Transport {
   }
 }
 
+export interface RelayAuthHeaders {
+  authorization?: string
+  'x-api-key'?: string
+}
+
+export interface RelayHttpRequest {
+  method: string
+  path: string
+  headers?: Record<string, string>
+  body?: string
+  isBase64?: boolean
+  publicOrigin: string
+  pathPrefix?: string
+}
+
+export interface RelayHttpResponse {
+  status: number
+  headers?: Record<string, string>
+  body?: string
+  isBase64?: boolean
+}
+
 interface RelayMessage {
-  type: 'request' | 'response' | 'notification' | 'ping' | 'pong' | 'welcome' | 'aliases' | 'error'
+  type: 'request' | 'response' | 'http' | 'http-response' | 'notification' | 'ping' | 'pong' | 'welcome' | 'error'
   rid?: string
   /** 目标出口 id；缺省是默认出口。 */
   endpoint?: string
-  payload?: JSONRPCMessage
+  /** 中继透传的鉴权请求头（Authorization / X-API-Key）。 */
+  headers?: RelayAuthHeaders
+  /** 外部访问中继的公网 origin，用于拼装 RFC 9728 resource_metadata URL。 */
+  publicOrigin?: string
+  /** 显式返回给中继 HTTP 层的状态码（如 401 / 403）。 */
+  httpStatus?: number
+  /** 显式返回给中继 HTTP 层的响应头（如 WWW-Authenticate）。 */
+  httpHeaders?: Record<string, string>
+  /** 中继透传的 OAuth / Well-Known HTTP 请求。 */
+  http?: RelayHttpRequest
+  /** 返回给中继的 OAuth / Well-Known HTTP 响应。 */
+  httpResponse?: RelayHttpResponse
+  payload?: JSONRPCMessage | Record<string, unknown>
   message?: string
   workspace?: string
   callTimeoutMs?: number
-  aliases?: Record<string, string>
 }
 
 /**
  * 中继客户端：中心主动外拨 WebSocket 到 relay，把网关挂到自己的房间里。
  *
- * 这样内网机器不需要公网 IP，外部客户端只要访问 relay 的 `/mcp?channel=…`。
- * 连接断了按指数退避重连；每次重连都新建一个网关 Server 会话，避免复用
- * 已关闭的 session。
+ * `channel` 仅作为隧道房间路由键；外部请求统一复用全局 `defaultExitAuth`
+ * 与 API Key / OAuth 2.1 主体凭证鉴权（中继流量视为远端请求），并按
+ * `(endpoint, principal)` 隔离会话。
  */
-/** 一个出口在中继上的会话；`ids` 映射 `rid -> originalId`，避免并发同 id 请求互相覆盖。 */
 interface RelaySession {
+  endpointId: string
   server: Server
   transport: RelayTransport
+  principal?: AuthPrincipal
+  setPrincipal: (next: AuthPrincipal | undefined) => void
   ids: Map<string, string | number>
 }
 
 export interface RelayClientOptions {
   /** 提供本机中继守护密钥（连接本地中继时附带 x-center-daemon-secret）。 */
   getDaemonSecret?: () => string | undefined
+  /** 共享 OAuth 2.1 服务实例，用于校验中继转发的 `mco_...` 访问令牌。 */
+  oauth?: McpOAuthServer
 }
 
 export class RelayClient {
   private socket?: WebSocket
-  /** key 是出口 id，`''` 表示默认出口。 */
+  /** key 是 `${endpointId}::${principalKey}`，确保不同凭证的会话互相隔离。 */
   private readonly sessions = new Map<string, RelaySession>()
   /** 正在建立中的会话：首条请求必须等 `connect()` 完成，否则消息会在 handler 挂上之前丢掉。 */
   private readonly opening = new Map<string, Promise<RelaySession | undefined>>()
@@ -84,24 +132,13 @@ export class RelayClient {
     private readonly options: RelayClientOptions = {}
   ) {
     this.runtime.onEvent((event) => {
-      if (event.type === 'catalog') {
-        for (const session of this.sessions.values()) void notifyToolListChanged(session.server)
-        return
-      }
-      if (event.type === 'config') {
-        this.syncAliases()
-      }
+      if (event.type !== 'catalog') return
+      for (const session of this.sessions.values()) void notifyToolListChanged(session.server)
     })
   }
 
-  /** 把最新的分组独立凭证映射实时同步给中继，无需断线重连。 */
-  syncAliases(): void {
-    if (this.socket?.readyState !== WebSocket.OPEN) return
-    this.send({ type: 'aliases', aliases: this.runtime.endpointAliases() })
-  }
-
   get connected(): boolean {
-    return this.socket?.readyState === WebSocket.OPEN && this.sessions.size > 0
+    return this.socket?.readyState === WebSocket.OPEN
   }
 
   /** Whether the client is supposed to stay connected (connecting, connected or retrying). */
@@ -126,8 +163,6 @@ export class RelayClient {
     this.retryTimer = undefined
     this.pingTimer = undefined
 
-    // Drop the socket reference right away: leaving a CLOSING socket behind
-    // made an immediate reconnect a no-op.
     const socket = this.socket
     this.socket = undefined
     if (socket) this.abandon(socket)
@@ -151,8 +186,6 @@ export class RelayClient {
   private open(): void {
     if (!this.shouldRun) return
 
-    // Ignore sockets that are still alive, but clean up stale ones so a manual
-    // connect always gets a fresh attempt.
     if (this.socket) {
       const state = this.socket.readyState
       if (state === WebSocket.OPEN || state === WebSocket.CONNECTING) return
@@ -207,16 +240,10 @@ export class RelayClient {
         reconnects
       })
 
-      // 默认出口随连接建立：没有它，客户端连上后第一句 listTools 就要多等一次握手。
-      void this.sessionFor('').catch((error: unknown) => {
-        this.failAndRetry(error instanceof Error ? error.message : String(error))
-      })
-
       this.send({
         type: 'welcome',
         workspace: this.runtime.config.workspace,
-        callTimeoutMs: this.runtime.config.relayTimeoutMs,
-        aliases: this.runtime.endpointAliases()
+        callTimeoutMs: this.runtime.config.relayTimeoutMs
       })
 
       if (this.pingTimer) clearInterval(this.pingTimer)
@@ -279,55 +306,137 @@ export class RelayClient {
   }
 
   /**
-   * 取（或建立）某个出口的会话。
-   *
-   * 会话按出口分开而不是共用一个：`Server` 实例持有自己的工具视图与协议状态，
-   * 混用一个会让 A 出口的 listTools 结果出现在 B 出口上。出口不存在时返回
-   * undefined，调用方负责回一条 JSON-RPC 错误，而不是静默超时。
+   * 复用全局 `defaultExitAuth` + API Key / OAuth 2.1 鉴权。
+   * 中继请求恒视作远端流量，因此在 `local-open` 与 `required` 模式下均要求携带有效凭证。
    */
-  private sessionFor(endpointId: string): Promise<RelaySession | undefined> {
-    const ready = this.sessions.get(endpointId)
-    if (ready) return Promise.resolve(ready)
-    const inflight = this.opening.get(endpointId)
+  private buildWwwAuthenticate(endpointId: string, allowOAuth: boolean, publicOrigin?: string): string {
+    const origin = publicOrigin?.replace(/\/$/, '')
+    const channel = this.runtime.config?.channel
+    if (allowOAuth && this.options.oauth && origin && channel) {
+      const epQuery = endpointId ? `?endpoint=${encodeURIComponent(endpointId)}` : ''
+      const metaUrl = `${origin}/.well-known/oauth-protected-resource/c/${encodeURIComponent(channel)}/mcp${epQuery}`
+      return `Bearer realm="mcp-center", resource_metadata="${metaUrl}"`
+    }
+    return 'Bearer realm="mcp-center"'
+  }
+
+  private authenticate(
+    headers: RelayAuthHeaders | undefined,
+    endpointId: string,
+    publicOrigin?: string
+  ):
+    { ok: true; principal?: AuthPrincipal } | { ok: false; status: 401 | 403; error: string; wwwAuthenticate: string } {
+    const authCfg = effectiveEndpointAuth(this.runtime.config?.defaultExitAuth)
+    const allowOAuth = authCfg.allowOAuth !== false
+    const requireAuth = authCfg.mode !== 'none'
+    const token = extractTokenFromHeaders(headers)
+    const wwwAuth = this.buildWwwAuthenticate(endpointId, allowOAuth, publicOrigin)
+
+    let principal: AuthPrincipal | undefined
+    if (token) {
+      const resolved = resolveRequestPrincipal(this.runtime, this.options.oauth, token, allowOAuth)
+      if (!resolved) {
+        if (requireAuth) {
+          return {
+            ok: false,
+            status: 401,
+            error: '无效、已过期或已吊销的访问凭证',
+            wwwAuthenticate: wwwAuth
+          }
+        }
+      } else {
+        principal = resolved
+      }
+    } else if (requireAuth) {
+      return {
+        ok: false,
+        status: 401,
+        error: '通过中继访问 MCP 出口需要携带有效凭证（Authorization: Bearer <token> 或 X-API-Key）',
+        wwwAuthenticate: wwwAuth
+      }
+    }
+
+    const targetEndpoint = endpointId || 'all'
+    if (principal && !principalAllowsEndpoint(principal, targetEndpoint)) {
+      return {
+        ok: false,
+        status: 403,
+        error: `当前凭证无权访问出口 ${targetEndpoint}`,
+        wwwAuthenticate: 'Bearer error="insufficient_scope", error_description="Endpoint not allowed"'
+      }
+    }
+
+    return { ok: true, principal }
+  }
+
+  private sessionKey(endpointId: string, principal?: AuthPrincipal): string {
+    const principalKey = principal ? `${principal.kind}:${principal.id}` : 'anon'
+    return `${endpointId}::${principalKey}`
+  }
+
+  /**
+   * 取（或建立）某个 `(endpoint, principal)` 组合对应的会话。
+   */
+  private sessionFor(endpointId: string, principal?: AuthPrincipal): Promise<RelaySession | undefined> {
+    const key = this.sessionKey(endpointId, principal)
+    const ready = this.sessions.get(key)
+    if (ready) {
+      ready.principal = principal
+      ready.setPrincipal(principal)
+      return Promise.resolve(ready)
+    }
+    const inflight = this.opening.get(key)
     if (inflight) return inflight
 
-    // 不传 endpoint 的地址是「全量」，显式指定时按那个出口投影。
     if (endpointId && !this.runtime.viewOf(endpointId)) return Promise.resolve(undefined)
 
     const task = (async () => {
-      const transport = new RelayTransport((message) => this.writeMessage(endpointId, message))
-      const sessionId = `relay:${endpointId || 'default'}`
+      let currentPrincipal = principal
+      const transport = new RelayTransport((message) => this.writeMessage(key, endpointId, message))
+      const sessionId = `relay:${key}`
       const server = createGatewayServer(this.runtime, endpointId ? () => this.runtime.viewOf(endpointId) : undefined, {
         clientSource: 'remote',
-        sessionId
+        sessionId,
+        principal: () => currentPrincipal
       })
       await server.connect(transport)
-      const session: RelaySession = { server, transport, ids: new Map() }
-      this.sessions.set(endpointId, session)
+      const session: RelaySession = {
+        endpointId,
+        server,
+        transport,
+        principal: currentPrincipal,
+        setPrincipal: (next) => {
+          currentPrincipal = next
+        },
+        ids: new Map()
+      }
+      this.sessions.set(key, session)
       return session
-    })().finally(() => this.opening.delete(endpointId))
+    })().finally(() => this.opening.delete(key))
 
-    this.opening.set(endpointId, task)
+    this.opening.set(key, task)
     return task
   }
 
-  private dropSession(endpointId: string): void {
-    const session = this.sessions.get(endpointId)
+  private dropSessionByKey(key: string): void {
+    const session = this.sessions.get(key)
     if (!session) return
-    this.sessions.delete(endpointId)
-    this.runtime.clearSessionTrustedRoots(`relay:${endpointId || 'default'}`)
+    this.sessions.delete(key)
+    this.runtime.clearSessionTrustedRoots(`relay:${key}`)
     session.ids.clear()
     void session.server.close().catch(() => undefined)
   }
 
-  private closeSession(): void {
-    for (const endpointId of [...this.sessions.keys()]) this.dropSession(endpointId)
+  private dropSessionsForEndpoint(endpointId: string): void {
+    for (const [key, session] of [...this.sessions.entries()]) {
+      if (session.endpointId === endpointId) this.dropSessionByKey(key)
+    }
   }
 
-  /**
-   * Detach handlers and close a socket we no longer track. A late 'error' from
-   * the abandoned socket must not surface as an unhandled event.
-   */
+  private closeSession(): void {
+    for (const key of [...this.sessions.keys()]) this.dropSessionByKey(key)
+  }
+
   private abandon(socket: WebSocket): void {
     socket.removeAllListeners('message')
     socket.removeAllListeners('pong')
@@ -368,32 +477,284 @@ export class RelayClient {
       return
     }
 
+    if (message.type === 'http' && message.rid && message.http) {
+      if (message.http.path.startsWith('/files/')) {
+        const httpResponse = await this.handleRelayFileRequest(message.http)
+        this.send({ type: 'http-response', rid: message.rid, httpResponse })
+        return
+      }
+      if (/^\/api\/v1\/files(?:\/|\?|$)/.test(message.http.path)) {
+        const httpResponse = await this.handleRelayApiFilesRequest(message.http)
+        this.send({ type: 'http-response', rid: message.rid, httpResponse })
+        return
+      }
+      if (!this.options.oauth) {
+        this.send({
+          type: 'http-response',
+          rid: message.rid,
+          httpResponse: {
+            status: 404,
+            headers: { 'content-type': 'application/json; charset=utf-8' },
+            body: JSON.stringify({ error: 'OAuth 2.1 未启用' })
+          }
+        })
+        return
+      }
+      try {
+        const httpResponse = await this.options.oauth.handleRelayHttpRequest(message.http)
+        this.send({ type: 'http-response', rid: message.rid, httpResponse })
+      } catch (error) {
+        this.send({
+          type: 'http-response',
+          rid: message.rid,
+          httpResponse: {
+            status: 500,
+            headers: { 'content-type': 'application/json; charset=utf-8' },
+            body: JSON.stringify({ error: error instanceof Error ? error.message : String(error) })
+          }
+        })
+      }
+      return
+    }
+
     if (!message.payload) return
 
     const endpointId = message.endpoint ?? ''
-    // 出口被删 / 停用后，旧地址上的会话要立刻失效：否则它还会用旧视图回答。
+    const auth = this.authenticate(message.headers, endpointId, message.publicOrigin)
+    if (!auth.ok) {
+      if (message.type === 'request' && message.rid) {
+        this.send({
+          type: 'response',
+          rid: message.rid,
+          endpoint: endpointId || undefined,
+          httpStatus: auth.status,
+          httpHeaders: { 'www-authenticate': auth.wwwAuthenticate },
+          payload: { error: auth.error }
+        })
+      }
+      return
+    }
+
     if (endpointId && !this.runtime.viewOf(endpointId)) {
-      this.dropSession(endpointId)
+      this.dropSessionsForEndpoint(endpointId)
       this.replyMissingEndpoint(message, endpointId)
       return
     }
 
-    const session = await this.sessionFor(endpointId)
+    const session = await this.sessionFor(endpointId, auth.principal)
     if (!session) {
       this.replyMissingEndpoint(message, endpointId)
       return
     }
 
-    let inbound: JSONRPCMessage = message.payload
-    if (message.type === 'request' && message.rid && 'id' in message.payload) {
-      const originalId = message.payload.id
+    let inbound = message.payload as JSONRPCMessage
+    if (message.type === 'request' && message.rid && 'id' in inbound) {
+      const originalId = inbound.id
       if (originalId !== undefined) {
         session.ids.set(message.rid, originalId)
-        inbound = { ...message.payload, id: message.rid } as JSONRPCMessage
+        inbound = { ...inbound, id: message.rid } as JSONRPCMessage
       }
     }
 
     session.transport.receive(inbound)
+  }
+
+  private async handleRelayApiFilesRequest(httpReq: RelayHttpRequest): Promise<RelayHttpResponse> {
+    const rawBody = httpReq.body
+      ? httpReq.isBase64
+        ? Buffer.from(httpReq.body, 'base64')
+        : Buffer.from(httpReq.body, 'utf8')
+      : Buffer.alloc(0)
+    const reqStream = Readable.from(rawBody.byteLength > 0 ? [rawBody] : []) as unknown as http.IncomingMessage
+    reqStream.method = httpReq.method
+    reqStream.url = httpReq.path
+    reqStream.headers = { ...(httpReq.headers ?? {}) }
+
+    let statusCode = 200
+    let resHeaders: Record<string, string> = {}
+    const chunks: Buffer[] = []
+    const resState: {
+      writableEnded: boolean
+      headersSent: boolean
+      writeHead: (code: number, headers?: Record<string, string | number | string[]>) => unknown
+      end: (chunk?: unknown) => void
+    } = {
+      writableEnded: false,
+      headersSent: false,
+      writeHead(code: number, headers?: Record<string, string | number | string[]>) {
+        statusCode = code
+        resState.headersSent = true
+        if (headers) {
+          for (const [k, v] of Object.entries(headers)) {
+            resHeaders[k.toLowerCase()] = Array.isArray(v) ? v.join(', ') : String(v)
+          }
+        }
+        return resState
+      },
+      end(chunk?: unknown) {
+        if (chunk !== undefined && chunk !== null) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8'))
+        }
+        resState.writableEnded = true
+      }
+    }
+    const resMock = resState as unknown as http.ServerResponse
+
+    const url = new URL(httpReq.path, httpReq.publicOrigin || 'http://127.0.0.1')
+    const cors: Record<string, string> = {}
+    const send = (status: number, data: unknown) => {
+      statusCode = status
+      resHeaders = { 'content-type': 'application/json; charset=utf-8' }
+      chunks.length = 0
+      chunks.push(Buffer.from(JSON.stringify(data), 'utf8'))
+      resState.writableEnded = true
+    }
+
+    await dispatchApiV1({
+      req: reqStream,
+      res: resMock,
+      url,
+      runtime: this.runtime,
+      oauth: this.options.oauth,
+      cors,
+      send
+    })
+
+    return {
+      status: statusCode,
+      headers: resHeaders,
+      body: Buffer.concat(chunks).toString('utf8')
+    }
+  }
+
+  private async handleRelayFileRequest(httpReq: RelayHttpRequest): Promise<RelayHttpResponse> {
+    const jsonRes = (status: number, error: string): RelayHttpResponse => ({
+      status,
+      headers: { 'content-type': 'application/json; charset=utf-8' },
+      body: JSON.stringify({ error })
+    })
+    if (httpReq.method !== 'GET' && httpReq.method !== 'HEAD') {
+      return jsonRes(405, '仅支持 GET 或 HEAD 请求')
+    }
+    if (!this.runtime.tempFiles.enabled) {
+      return jsonRes(404, '临时文件存储未启用')
+    }
+    let parsed: URL
+    try {
+      parsed = new URL(httpReq.path, 'http://127.0.0.1')
+    } catch {
+      return jsonRes(400, '非法的请求地址')
+    }
+    const match = /^\/files\/([a-f0-9]{16,32})$/.exec(parsed.pathname)
+    if (!match) return jsonRes(404, '文件不存在')
+    const fileId = match[1]!
+    const check = this.runtime.tempFiles.verifyToken(
+      fileId,
+      parsed.searchParams.get('exp'),
+      parsed.searchParams.get('sig')
+    )
+    if (!check.valid) {
+      return jsonRes(
+        check.reason === 'expired' ? 410 : 403,
+        check.reason === 'expired' ? '下载链接已过期' : '下载签名无效'
+      )
+    }
+    const entry = this.runtime.tempFiles.getEntry(fileId)
+    if (!entry) return jsonRes(404, '文件不存在或已过期')
+    // Keep base64 payload safely under the relay's 4MB WS frame limit per response chunk.
+    const maxRelayChunkBytes = 2_800_000
+    let totalSize: number
+    try {
+      const stat = await fs.stat(entry.filePath)
+      totalSize = stat.size
+    } catch {
+      return jsonRes(404, '文件不存在或已清理')
+    }
+
+    const download = parsed.searchParams.get('download') === '1'
+    const safeName = entry.originalName.replace(/[\r\n"\\]/g, '_')
+    const asciiName = safeName.replace(/[^\x20-\x7e]/g, '_')
+    const baseMime = entry.mimeType.split(';')[0].trim().toLowerCase()
+    const needsSandbox = baseMime === 'image/svg+xml' || baseMime === 'text/html'
+    const headers: Record<string, string> = {
+      'content-type': entry.mimeType,
+      'x-content-type-options': 'nosniff',
+      'accept-ranges': 'bytes',
+      'cache-control': 'private, max-age=300',
+      ...(needsSandbox ? { 'content-security-policy': "default-src 'none'; sandbox" } : {}),
+      ...(download
+        ? {
+            'content-disposition': `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(safeName)}`
+          }
+        : {})
+    }
+
+    if (httpReq.method === 'HEAD') {
+      this.runtime.tempFiles.touch(fileId)
+      return { status: 200, headers: { ...headers, 'content-length': String(totalSize) }, body: '' }
+    }
+
+    const rangeHeader = typeof httpReq.headers?.range === 'string' ? httpReq.headers.range : ''
+    const rangeMatch = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim())
+    if (rangeMatch && (rangeMatch[1] || rangeMatch[2]) && totalSize > 0) {
+      const isSuffix = !rangeMatch[1] && Boolean(rangeMatch[2])
+      const start = isSuffix ? Math.max(0, totalSize - Number(rangeMatch[2])) : Number(rangeMatch[1])
+      const end = isSuffix
+        ? totalSize - 1
+        : rangeMatch[2]
+          ? Math.min(totalSize - 1, Number(rangeMatch[2]))
+          : totalSize - 1
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= totalSize) {
+        return {
+          status: 416,
+          headers: { 'content-range': `bytes */${totalSize}` },
+          body: ''
+        }
+      }
+      const chunkLength = end - start + 1
+      if (chunkLength > maxRelayChunkBytes) {
+        return jsonRes(413, '分片大小超过中继直传上限（约 2.6 MB），请缩小 Range 请求范围')
+      }
+      const buf = Buffer.alloc(chunkLength)
+      const handle = await fs.open(entry.filePath, 'r')
+      let bytesRead: number
+      try {
+        const result = await handle.read(buf, 0, chunkLength, start)
+        bytesRead = result.bytesRead
+      } finally {
+        await handle.close()
+      }
+      const slice = bytesRead < chunkLength ? buf.subarray(0, bytesRead) : buf
+      const actualEnd = bytesRead > 0 ? start + bytesRead - 1 : start
+      this.runtime.tempFiles.touch(fileId)
+      return {
+        status: 206,
+        headers: {
+          ...headers,
+          'content-range': `bytes ${start}-${actualEnd}/${totalSize}`,
+          'content-length': String(bytesRead)
+        },
+        body: slice.toString('base64'),
+        isBase64: true
+      }
+    }
+
+    if (totalSize > maxRelayChunkBytes) {
+      return jsonRes(413, '文件超过中继整包直传上限（约 2.6 MB），请使用 Range 分片下载或直连本机地址')
+    }
+    let buf: Buffer
+    try {
+      buf = await fs.readFile(entry.filePath)
+    } catch {
+      return jsonRes(404, '文件不存在或已清理')
+    }
+    this.runtime.tempFiles.touch(fileId)
+    return {
+      status: 200,
+      headers: { ...headers, 'content-length': String(totalSize) },
+      body: buf.toString('base64'),
+      isBase64: true
+    }
   }
 
   /** 出口不存在时明确回一条错误：客户端看到 404 语义，比等到超时好排查。 */
@@ -408,9 +769,9 @@ export class RelayClient {
     this.send({ type: 'response', rid: message.rid, endpoint: endpointId || undefined, payload })
   }
 
-  private writeMessage(endpointId: string, message: JSONRPCMessage): void {
+  private writeMessage(sessionKey: string, endpointId: string, message: JSONRPCMessage): void {
     if ('id' in message && message.id !== undefined && ('result' in message || 'error' in message)) {
-      const session = this.sessions.get(endpointId)
+      const session = this.sessions.get(sessionKey)
       const rid = String(message.id)
       if (session && session.ids.has(rid)) {
         const originalId = session.ids.get(rid)!
