@@ -25,8 +25,9 @@ const createdKey = await fetch(`${API}/api/api-keys`, {
   headers: WRITE_HEADERS,
   body: JSON.stringify({ name: 'e2e' })
 })
-assert.equal(createdKey.status, 201, await createdKey.text())
-const { key: e2eKey, token: e2eToken } = await createdKey.json()
+const createdKeyText = await createdKey.text()
+assert.equal(createdKey.status, 201, createdKeyText)
+const { key: e2eKey, token: e2eToken } = JSON.parse(createdKeyText)
 assert.ok(e2eKey?.id && e2eToken, '创建 E2E API Key 应返回 id 与 token')
 const RELAY_AUTH_HEADERS = { authorization: `Bearer ${e2eToken}` }
 console.log('✓ 已创建 E2E 专用 API Key')
