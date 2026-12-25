@@ -1,6 +1,6 @@
 {
   "name": "@iss-ai/mcp-center-plugin-sdk",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "mcp-center 的插件契约与注册表：配置归属、操作级与网关级拦截",
   "type": "module",
   "main": "dist/index.js",

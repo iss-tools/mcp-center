@@ -1,6 +1,6 @@
 {
   "name": "@iss-ai/mcp-center-mcp-macos",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "macOS 系统与效率工具集（纯 TS + 原生命令/JXA）：支持 Vision OCR/二维码、PDFKit、剪贴板、通知、快捷指令、Finder 选区、浏览器标签页、sips/textutil 转换与系统控制",
   "type": "module",
   "main": "dist/index.js",

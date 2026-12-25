@@ -1,6 +1,6 @@
 {
   "name": "@iss-ai/mcp-center-client",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Lightweight browser and Node.js HTTP/WebSocket client for MCP Center control and Open API",
   "license": "MIT",
   "type": "module",

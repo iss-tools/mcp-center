@@ -1,6 +1,6 @@
 {
   "name": "@iss-ai/mcp-center-sdk",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Full-capability extension and programmatic facade SDK for MCP Center (custom MCPs, plugins, stores, runtime control, and remote client)",
   "license": "MIT",
   "type": "module",

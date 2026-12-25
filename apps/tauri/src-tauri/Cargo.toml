@@ -1,6 +1,6 @@
 [package]
 name = "mcp-center-tauri"
-version = "0.2.2"
+version = "0.2.3"
 description = "MCP Center lightweight desktop shell (Tauri v2 + Rust)"
 authors = ["iss-tools <ng100525@outlook.com>"]
 edition = "2021"

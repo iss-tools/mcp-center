@@ -1,6 +1,6 @@
 {
   "name": "@iss-ai/mcp-center-mcp-apple",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "macOS Apple 应用工具集（纯 TS + osascript/mdfind）：支持 Numbers、Pages、Keynote、备忘录、邮件、日历、提醒事项与通讯录",
   "type": "module",
   "main": "dist/index.js",

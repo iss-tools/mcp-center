@@ -1,6 +1,6 @@
 {
   "name": "@iss-ai/mcp-center-mcp-translate",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "多引擎免 Key 翻译工具集：文本翻译、批量翻译、语种检测与语言清单，支持 Google / Edge 自动降级与本地缓存，以 builtin 上游注册进 mcp-center",
   "type": "module",
   "main": "dist/index.js",

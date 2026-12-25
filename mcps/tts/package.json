@@ -1,6 +1,6 @@
 {
   "name": "@iss-ai/mcp-center-mcp-tts",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "MCP Center built-in Edge TTS toolset (voices, speech synthesis, batch audio, SRT subtitles)",
   "type": "module",
   "main": "./dist/index.js",

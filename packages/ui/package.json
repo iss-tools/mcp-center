@@ -1,6 +1,6 @@
 {
   "name": "@iss-ai/mcp-center-ui",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Embeddable Vue 3 console and business UI components for mcp-center",
   "license": "MIT",
   "type": "module",

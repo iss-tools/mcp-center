@@ -1,6 +1,6 @@
 {
   "name": "@iss-ai/mcp-center-mcp-search",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "网页搜索与正文抓取工具集：多引擎联网检索、自动降级与网页正文 Markdown 提取，以 builtin 上游注册进 mcp-center",
   "type": "module",
   "main": "dist/index.js",

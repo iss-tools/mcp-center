@@ -1,6 +1,6 @@
 {
   "name": "@iss-ai/mcp-center-tauri",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "description": "mcp-center 轻量桌面端（Tauri v2 / Rust 壳、本地服务托管与多平台打包）",
   "author": "iss-tools <ng100525@outlook.com>",

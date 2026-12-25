@@ -1,6 +1,6 @@
 {
   "name": "@iss-ai/mcp-center-mcp-files",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "文件工具集：目录浏览、查找搜索、读写编辑、移动复制与删除，以 builtin 上游注册进 mcp-center",
   "type": "module",
   "main": "dist/index.js",

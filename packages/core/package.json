@@ -1,6 +1,6 @@
 {
   "name": "@iss-ai/mcp-center-core",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "mcp-center 引擎：上游注册表、能力发现、网关聚合路由与插件拦截管线",
   "type": "module",
   "main": "dist/index.js",
